@@ -1,0 +1,17 @@
+/target/
+/out/
+__pycache__/
+*.exe
+*.pdb
+*.dpapi
+*.pem
+*.key
+.env*
+*.log
+*.library/
+/browser/
+/cache*/
+/settings.json
+/avoid.json
+/view-history.jsonl
+/github-update.json

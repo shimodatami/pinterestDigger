@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.onnx binary
+*.png binary
+*.ico binary
+*.pub binary
+native/onnxruntime_c_api.h -text -diff
