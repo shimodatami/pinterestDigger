@@ -74,11 +74,9 @@ impl Eagle {
         let reply: Reply<T> =
             self.response(self.client.get(self.endpoint(path)).query(query).send())?;
         if reply.status != "success" {
-            return Err("Eagleがリクエストを受け付けませんでした。".into());
+            return Err("Eagle rejected the request.".into());
         }
-        reply
-            .data
-            .ok_or_else(|| "Eagleからデータが返りませんでした。".into())
+        reply.data.ok_or_else(|| "Eagle returned no data.".into())
     }
     fn response<T: serde::de::DeserializeOwned>(
         &self,
@@ -86,14 +84,14 @@ impl Eagle {
     ) -> Result<T, String> {
         let response = reply.map_err(|e| {
             if e.is_connect() {
-                "Eagleに接続できません。Eagleを起動してから再試行してください。"
+                "Open Eagle, then try connecting again."
             } else {
-                "Eagleの応答がありませんでした。"
+                "Eagle did not respond."
             }
         })?;
         if !response.status().is_success() {
             return Err(format!(
-                "Eagle APIが応答しましたが、処理に失敗しました（HTTP {}）。",
+                "Eagle request failed (HTTP {}).",
                 response.status().as_u16()
             ));
         }
@@ -101,11 +99,11 @@ impl Eagle {
         response
             .take(12_000_001)
             .read_to_end(&mut body)
-            .map_err(|_| "Eagleの応答を読み取れませんでした。")?;
+            .map_err(|_| "Could not read the response from Eagle.")?;
         if body.len() > 12_000_000 {
-            return Err("Eagleの応答が大きすぎます。".into());
+            return Err("The response from Eagle is too large.".into());
         }
-        serde_json::from_slice(&body).map_err(|_| "Eagleの応答形式を認識できませんでした。".into())
+        serde_json::from_slice(&body).map_err(|_| "Unexpected response from Eagle.".into())
     }
     pub fn library_pins(&self, skip_small: bool) -> Result<LibraryPins, String> {
         const PAGE_SIZE: usize = 200;
@@ -202,28 +200,28 @@ impl Eagle {
     }
     pub fn image_path(&self, id: &str) -> Result<PathBuf, String> {
         if !valid_id(id) {
-            return Err("Eagleの画像IDが無効です。".into());
+            return Err("Invalid Eagle image ID.".into());
         }
         let library: LibraryInfo = self.get("/api/library/info", &[])?;
         let item: Item = self.get("/api/item/info", &[("id", id)])?;
         if item.id != id || item.is_deleted {
-            return Err("Eagleの画像が移動または削除されました。".into());
+            return Err("This Eagle image was moved or deleted.".into());
         }
         let root = library
             .library
             .path
             .join("images")
             .canonicalize()
-            .map_err(|_| "Eagleライブラリの画像フォルダが見つかりませんでした。")?;
+            .map_err(|_| "Eagle library image folder not found.")?;
         let dir = root
             .join(format!("{id}.info"))
             .canonicalize()
-            .map_err(|_| "Eagleの画像フォルダが見つかりませんでした。")?;
+            .map_err(|_| "Eagle image folder not found.")?;
         if dir.parent() != Some(root.as_path()) {
-            return Err("Eagleの画像フォルダがライブラリの外を指しています。".into());
+            return Err("Image folder is outside the Eagle library.".into());
         }
         let mut originals = std::fs::read_dir(&dir)
-            .map_err(|_| "Eagleの画像フォルダを読み取れませんでした。")?
+            .map_err(|_| "Cannot read the Eagle image folder.")?
             .take(128)
             .filter_map(Result::ok)
             .map(|entry| entry.path())
@@ -249,29 +247,25 @@ impl Eagle {
         let path: String = self.get("/api/item/thumbnail", &[("id", id)])?;
         let path = PathBuf::from(path);
         if !eagle_path(&path, id) {
-            return Err("Eagleが返した画像の場所を認識できませんでした。".into());
+            return Err("Eagle returned an invalid image path.".into());
         }
-        let canonical = path
-            .canonicalize()
-            .map_err(|_| "Eagleの画像が見つかりませんでした。")?;
+        let canonical = path.canonicalize().map_err(|_| "Eagle image not found.")?;
         if canonical.parent() != Some(dir.as_path())
             || !eagle_path(&canonical, id)
             || !canonical.is_file()
         {
-            return Err("Eagleの画像を読み取れませんでした。".into());
+            return Err("Could not read the Eagle image.".into());
         }
         Ok(canonical)
     }
     pub fn save(&self, slide: &Slide) -> Result<String, String> {
         let Source::Local(path) = &slide.source else {
-            return Err("この画像はEagleに保存済み、またはデモ用です。".into());
+            return Err("Already in Eagle or a demo image.".into());
         };
         if !path.is_file() || !raster_path(path) {
-            return Err("保存対象の画像ファイルがありません。".into());
+            return Err("No image file to save.".into());
         }
-        let serializable_path = path
-            .to_str()
-            .ok_or("画像ファイル名を読み取れませんでした。")?;
+        let serializable_path = path.to_str().ok_or("Could not read the image filename.")?;
         let serializable_path = serializable_path
             .strip_prefix(r"\\?\")
             .filter(|p| p.as_bytes().get(1) == Some(&b':'))
@@ -280,10 +274,7 @@ impl Eagle {
         if let Some(pin) = slide.pin.as_deref().and_then(pin_url) {
             payload["website"] = json!(pin);
         }
-        let size = path
-            .metadata()
-            .map_err(|_| "保存対象の画像ファイルがありません。")?
-            .len();
+        let size = path.metadata().map_err(|_| "No image file to save.")?.len();
         let original_library: LibraryInfo = self.get("/api/library/info", &[])?;
         let before: HashSet<String> = self
             .save_window()?
@@ -292,7 +283,7 @@ impl Eagle {
             .collect();
         let same_library = |new: LibraryInfo| new.library.path == original_library.library.path;
         if !same_library(self.get("/api/library/info", &[])?) {
-            return Err("Eagleのライブラリが切り替わりました。保存していません。".into());
+            return Err("Eagle library changed. Nothing was saved.".into());
         }
         let reply: Reply<Value> = self.response(
             self.client
@@ -301,7 +292,7 @@ impl Eagle {
                 .send(),
         )?;
         if reply.status != "success" {
-            return Err("Eagleが画像を保存できませんでした。".into());
+            return Err("Eagle could not save the image.".into());
         }
         let saved_matches = |item: &Item| {
             !item.is_deleted
@@ -338,7 +329,7 @@ impl Eagle {
                 return Ok(exact.id);
             }
         }
-        Err("Eagleで受付済み · 登録結果は未確認です。再保存前にEagleをご確認ください。".into())
+        Err("Save not confirmed. Check Eagle before saving again.".into())
     }
 }
 

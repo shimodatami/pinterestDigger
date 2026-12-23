@@ -15,7 +15,7 @@ A Windows slideshow that starts with images in your [Eagle](https://eagle.cool/)
 3. If Pinterest asks you to sign in, do so in the app's browser window. Close that window and press **R** to resume. **L** opens the sign-in window manually.
 4. Press **S** only for images you want to add to the currently open Eagle library. Browsing alone does not add anything to Eagle.
 
-To try the viewer without a Pinterest session, open **F2 → 画像を開く** and choose a local image, or use **デモ再生** for a built-in demo.
+To try the viewer without a Pinterest session, use **F2 → Open images** for local files or **Play demo** for the built-in slideshow.
 
 | Key | Action |
 | --- | --- |
@@ -31,16 +31,16 @@ To try the viewer without a Pinterest session, open **F2 → 画像を開く** a
 
 ## Adjust the slideshow
 
-![Japanese settings panel showing a six-second interval, balanced exploration and the update button](docs/screenshots/settings.png)
+![Settings with a six-second interval, Balanced exploration and the Updates button](docs/screenshots/settings.png)
 
-Settings are in Japanese. The example above uses **6秒** (six seconds) and **ほどよく** (balanced). Choose **深掘り** to keep following one trail, or **寄り道** to alternate between trails. **キャッシュ制限** sets limits by age and size; both are off by default.
+The example above shows **6 s** per image and **Balanced** exploration. Choose **Deep** to follow one trail or **Roam** to alternate between trails. **Cache limits** controls how long cached images stay on disk and how much space they can use. Both limits are off by default.
 
-**Avoid履歴 → 方向別** groups similar-image feedback by its estimated description. Identical labels share a row and an on/off control, but their visual scores remain independent. **解除** pauses that row without restoring the original pins. Use **個別取消** to undo a specific Avoid. Labels are estimates, not identifications.
+**Avoid history → Subjects** groups feedback by estimated subject. Identical descriptions share one row, but each group keeps its own similarity score. **Disable** pauses a rule without restoring excluded pins. Use **History → Undo** to undo one Avoid. **Tags** shows your original Eagle tags in their original language.
 
 ## Privacy and updates
 
 - Eagle is accessed locally. WebView2 manages the Pinterest session. The app keeps settings, viewing history, Avoid feedback and cached images on this PC. It does not send your pictures to an AI service. [CLIP](assets/CLIP.md) runs on the CPU using the Windows ONNX Runtime when available. Without it, exact exclusions and tag-based feedback still work.
-- Normal playback checks GitHub Releases for a stable version about once a day. To update, open **F2 → version number → 更新を確認** (check), **更新を取得** (download), then **再起動で適用** (restart to apply). The app checks an Ed25519 signature on the update manifest and verifies the EXE size and SHA-256 before replacement. This is separate from Windows Authenticode signing.
+- Normal playback checks GitHub Releases for a stable version about once a day. To update, open **F2 → Updates** (or **Update available**), then choose **Check for updates → Download → Restart to apply**. The app verifies the Ed25519 signature on the update manifest and checks the EXE size and SHA-256 before replacement. This is separate from Windows Authenticode signing.
 - The viewer depends on Pinterest's page layout and your access to the site. It stops on access denials and rate limits. Respect the services' terms and the rights of image creators. This is an independent project, not affiliated with Pinterest or Eagle.
 
 ## Build from source

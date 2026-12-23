@@ -9,52 +9,52 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 # Group ids only disambiguate related phrases; they never determine a penalty.
-PROMPTS = """auto|自動車|スポーツカー|a sports car, supercar, luxury car on the road
-auto|自動車|街や道路の車|a photograph of a car parked on a street
-auto|自動車|クラシックカー|a vintage classic automobile
-auto|自動車|カーレース|race cars and motorsports
-auto|自動車|内装・ディテール|the interior dashboard wheels or headlights of a car
-formal|式典・公務|皇室・王室の行事|the Japanese imperial family attending an official ceremony
-formal|式典・公務|宮廷の正装|royalty in formal dress at a royal event, hats, pearls and suits
-formal|式典・公務|公式訪問・挨拶|Japanese dignitaries greeting the public at an official visit
-formal|式典・公務|式典の集合写真|a formal state ceremony with a group of officials in suits
-portrait|人物のポートレート|顔のクローズアップ|a close up portrait of a face
-portrait|人物のポートレート|屋外の人物|a candid outdoor portrait of a woman
-portrait|人物のポートレート|スタジオ撮影|a studio portrait of a man or woman
-fashion|ファッション|街のコーディネート|street fashion outfits
-fashion|ファッション|ドレス・衣装|a fashion model wearing a dress on the runway
-swim|水着・リゾート|海辺やプールの人物|a swimsuit fashion photo at a beach or swimming pool
-wedding|結婚式|ウェディング写真|a wedding, bride and groom
-crowd|人々の日常|街頭・群衆|people in a busy street, everyday life
-family|家族・日常|記念写真|a casual family photo at home
-stage|舞台・音楽|ライブ・演奏|a concert musician or dancer on stage
-sport|スポーツ|試合・競技|an athlete playing sports in a sports match
-screen|映像|映画のワンシーン|a cinematic film still from a movie
-bike|二輪車|バイク|a motorcycle or motorbike
-cycle|自転車|サイクリング|a bicycle and cycling
-rail|鉄道|列車・線路|a train on railway tracks
-flight|航空機|飛行機・飛行場|an airplane flying or at an airport
-boat|船舶|船・港|a ship or boat at sea
-machine|機械|工業・工具|industrial machinery and tools
-city|都市風景|建物と街路|an urban street scene, cityscape and buildings
-architecture|建築|建物の外観|the exterior facade of a building, architecture
-interior|インテリア|室内・家具|interior design with furniture in a room
-land|自然風景|山・森|a mountain landscape with trees and forest
-sea|水辺の風景|海・川・湖|scenic views of a beach, ocean, river or lake
-sky|空|雲・夕景|clouds and sunset in the sky
-plant|植物|花・葉|flowers and green plants
-animal|動物|犬や猫|pet dogs and cats
-animal|動物|野生動物・鳥|a wild animal or bird in nature
-food|食べ物|料理・飲み物|food, meals and drinks
-object|雑貨・製品|物撮り|a product photograph of everyday objects on a plain background
-graphics|グラフィック|文字・ポスター|typography graphic design posters, text and logos
-art|絵画|絵具・水彩|an oil or watercolor painting
-anime|アニメ・漫画|キャラクター画|anime manga character illustration
-illustration|イラスト|人物の絵|a digital character illustration, concept art
-illustration|イラスト|背景画|illustrated scenery, environment concept artwork
-sketch|線画|スケッチ|a black and white pencil sketch drawing
-abstract|抽象表現|色・模様|an abstract pattern or color texture
-other|その他|単色・判別困難|a blank solid color image"""
+PROMPTS = """auto|Cars|Sports cars|a sports car, supercar, luxury car on the road
+auto|Cars|Street scenes|a photograph of a car parked on a street
+auto|Cars|Classic cars|a vintage classic automobile
+auto|Cars|Racing|race cars and motorsports
+auto|Cars|Interiors and details|the interior dashboard wheels or headlights of a car
+formal|Ceremonies|Royal events|the Japanese imperial family attending an official ceremony
+formal|Ceremonies|Court dress|royalty in formal dress at a royal event, hats, pearls and suits
+formal|Ceremonies|Official visits|Japanese dignitaries greeting the public at an official visit
+formal|Ceremonies|Group photos|a formal state ceremony with a group of officials in suits
+portrait|Portraits|Close-ups|a close up portrait of a face
+portrait|Portraits|Outdoors|a candid outdoor portrait of a woman
+portrait|Portraits|Studio|a studio portrait of a man or woman
+fashion|Fashion|Street style|street fashion outfits
+fashion|Fashion|Dresses and gowns|a fashion model wearing a dress on the runway
+swim|Swimwear|Beach and pool|a swimsuit fashion photo at a beach or swimming pool
+wedding|Weddings|Couples|a wedding, bride and groom
+crowd|People|Street crowds|people in a busy street, everyday life
+family|Family|Group photos|a casual family photo at home
+stage|Stage|Live music|a concert musician or dancer on stage
+sport|Sports|Games and competitions|an athlete playing sports in a sports match
+screen|Film|Movie scenes|a cinematic film still from a movie
+bike|Motorcycles|Motorbikes|a motorcycle or motorbike
+cycle|Bicycles|Cycling|a bicycle and cycling
+rail|Rail|Trains and tracks|a train on railway tracks
+flight|Aviation|Planes and airports|an airplane flying or at an airport
+boat|Boats|Ships and harbors|a ship or boat at sea
+machine|Machinery|Industry and tools|industrial machinery and tools
+city|Cities|Buildings and streets|an urban street scene, cityscape and buildings
+architecture|Architecture|Exteriors|the exterior facade of a building, architecture
+interior|Interiors|Rooms and furniture|interior design with furniture in a room
+land|Landscapes|Mountains and forests|a mountain landscape with trees and forest
+sea|Waterscapes|Coasts, rivers and lakes|scenic views of a beach, ocean, river or lake
+sky|Skies|Clouds and sunsets|clouds and sunset in the sky
+plant|Plants|Flowers and foliage|flowers and green plants
+animal|Animals|Dogs and cats|pet dogs and cats
+animal|Animals|Wildlife and birds|a wild animal or bird in nature
+food|Food|Meals and drinks|food, meals and drinks
+object|Products|Still life|a product photograph of everyday objects on a plain background
+graphics|Graphics|Type and posters|typography graphic design posters, text and logos
+art|Painting|Paint and watercolor|an oil or watercolor painting
+anime|Anime and manga|Characters|anime manga character illustration
+illustration|Illustration|Characters|a digital character illustration, concept art
+illustration|Illustration|Scenery|illustrated scenery, environment concept artwork
+sketch|Line art|Sketches|a black and white pencil sketch drawing
+abstract|Abstract|Colors and patterns|an abstract pattern or color texture
+other|Other|Unclear subject|a blank solid color image"""
 
 
 def main(folder):

@@ -106,14 +106,14 @@ fn describe(center: &[f32]) -> String {
     ranks.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (score, first) = ranks[0];
     if score < 0.18 || first.0 == "other" {
-        return "特徴を特定できません".into();
+        return "Unidentified subject".into();
     }
     if let Some((second, next)) = ranks.iter().find(|(_, a)| a.0 != first.0 && a.0 != "other")
         && score - second < 0.009
     {
-        return format!("{} / {} ？", first.1, next.1);
+        return format!("{} / {} ?", first.1, next.1);
     }
-    format!("{}・{}", first.1, first.2)
+    format!("{} · {}", first.1, first.2)
 }
 pub struct Topic {
     pub key: String,
@@ -209,15 +209,15 @@ pub struct Summary {
 impl Summary {
     pub fn strength(&self) -> &'static str {
         if self.active == 0 {
-            return "解除中";
+            return "Off";
         }
         if self.active < self.total {
-            return "一部";
+            return "Partial";
         }
         match self.largest {
-            1 => "弱",
-            2 => "中",
-            _ => "強",
+            1 => "Weak",
+            2 => "Medium",
+            _ => "Strong",
         }
     }
 }
@@ -255,7 +255,7 @@ impl Visual {
             .iter()
             .find(|t| t.members.iter().any(|s| s == pin))
             .map(|t| t.title.clone())
-            .unwrap_or_else(|| "画像の情報なし".into())
+            .unwrap_or_else(|| "No image data".into())
     }
     pub fn rebuild(&mut self, a: &Avoid) {
         self.extra.retain(|id, _| {
@@ -280,24 +280,21 @@ impl Visual {
         let used: usize = self.directions.iter().map(|d| d.count()).sum();
         let total = a.entries().len();
         if self.unavailable {
-            return format!("画像解析を利用できません · 保存済み {used}/{total}件");
+            return format!("Analysis unavailable · {used}/{total} saved");
         }
         if total == 0 {
-            return "まだ Avoid の記録はありません".into();
+            return "No Avoid history yet".into();
         }
         if !self.queued.is_empty() {
-            return format!(
-                "画像を照合中 {used}/{total}件 · 残り {}枚",
-                self.queued.len()
-            );
+            return format!("Analyzing {used}/{total} · {} left", self.queued.len());
         }
         if total > used {
             return format!(
-                "画像で照合 {used}/{total}件 · 元画像なし／読込不可 {}件",
+                "Analyzed {used}/{total} · {} missing or unreadable",
                 total - used
             );
         }
-        format!("画像で照合 {used}/{total}件 · 説明は推定です")
+        format!("Analyzed {used}/{total} · Subjects are estimates")
     }
     pub fn queue(&mut self, s: &Slide, priority: bool) {
         if let (Source::Local(path), Some(key)) = (&s.source, history::content(s)) {
@@ -550,7 +547,7 @@ mod tests {
             visual.directions.push(Topic {
                 key: key.into(),
                 members: vec![key.to_owned(); n],
-                title: "自動車・スポーツカー".into(),
+                title: "Cars · Sports cars".into(),
                 paused,
                 center: v.clone(),
                 sum: v,
@@ -561,12 +558,12 @@ mod tests {
         let row = &rows[0];
         assert_eq!(row.total, 7);
         assert_eq!(row.active, 3);
-        assert_eq!(row.strength(), "一部");
+        assert_eq!(row.strength(), "Partial");
         assert_eq!(row.keys.len(), 3);
         assert_eq!(visual.score(&visual.directions[0].center), 1.);
         assert_eq!(visual.score(&visual.directions[1].center), 4.);
         visual.directions[0].paused = false;
-        assert_eq!(visual.summary()[0].strength(), "強");
+        assert_eq!(visual.summary()[0].strength(), "Strong");
     }
     #[test]
     fn history_names_the_scored_direction_for_every_member() {
@@ -586,9 +583,9 @@ mod tests {
         visual.rebuild(&a);
         assert_eq!(visual.directions.len(), 1);
         for id in ["1", "2", "3"] {
-            assert_eq!(visual.history_title(id), "自動車・スポーツカー");
+            assert_eq!(visual.history_title(id), "Cars · Sports cars");
         }
-        assert_eq!(visual.history_title("4"), "画像の情報なし");
+        assert_eq!(visual.history_title("4"), "No image data");
         std::fs::remove_file(dir.join("avoid.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }

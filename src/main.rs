@@ -498,12 +498,12 @@ impl Viewer {
         };
         match avoid {
             Ok(a) => s.avoid = a,
-            Err(_) => s.toast("Avoid 履歴を読み込めません。元のファイルは保持します。"),
+            Err(_) => s.toast("Could not load Avoid history. Original file kept."),
         }
         s.visual.rebuild(&s.avoid);
         match history {
             Ok(h) => s.history = h,
-            Err(_) => s.toast("表示履歴を読み込めません。今回の起動中だけ記録します。"),
+            Err(_) => s.toast("Viewing history unavailable. This session only."),
         }
         if let Some(url) = s.launch.web_crawl.clone() {
             if let Some(pin) =
@@ -514,7 +514,7 @@ impl Viewer {
                 s.seen.insert(pin);
                 s.request(false, cx);
             } else {
-                s.fail("有効なピンURLを指定してください。", cx);
+                s.fail("Enter a valid pin URL.", cx);
             }
         } else if let Some(path) = s.launch.queue.clone() {
             s.open_paths(vec![path], cx);
@@ -714,7 +714,7 @@ impl Viewer {
         if let Some(index) = self.next_index(1) {
             self.jump(index, cx);
         } else {
-            self.fail("表示できる画像が見つかりませんでした。", cx);
+            self.fail("No images available.", cx);
         }
     }
     fn fail(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
@@ -730,7 +730,7 @@ impl Viewer {
     }
     fn connect(&mut self, cx: &mut Context<Self>) {
         if self.pending == Some(Pending::SignIn) {
-            self.toast("ログイン画面を閉じてください");
+            self.toast("Close the sign-in window first.");
             cx.notify();
             return;
         }
@@ -756,7 +756,7 @@ impl Viewer {
                 }
                 let seeds = result.map(|library| {
                     s.registered = library.registered;
-                    s.groups=library.groups;
+                    s.groups = library.groups;
                     s.avoid.reweight(&s.groups);
                     s.saved.clear();
                     library.seeds
@@ -765,9 +765,9 @@ impl Viewer {
                     Ok(seeds) if s.launch.site.is_some() && !s.restricted() => {
                         s.web_active = true;
                         s.library = seeds.clone();
-                        s.seeds=seeds;
+                        s.seeds = seeds;
                         if let Some(start) = s.take_seed() {
-                            let seeds=std::mem::take(&mut s.seeds);
+                            let seeds = std::mem::take(&mut s.seeds);
                             s.set_deck(vec![start], Vec::new(), cx);
                             s.seeds = seeds;
                         } else {
@@ -779,15 +779,18 @@ impl Viewer {
                             s.fill_web(cx);
                         }
                     }
-                    Ok(seeds) if seeds.is_empty() => s.fail(if skip_small {
-                        "十分な解像度のPinterest画像が見つかりません。F2の設定で小さい画像も表示できます。"
-                    } else {
-                        "確認した範囲にPinterestのピンURL付き画像がありません。"
-                    }, cx),
+                    Ok(seeds) if seeds.is_empty() => s.fail(
+                        if skip_small {
+                            "No large images found. Allow smaller images in F2."
+                        } else {
+                            "No images with Pinterest links found."
+                        },
+                        cx,
+                    ),
                     Ok(mut seeds) => {
                         seeds.retain(|sld| !s.avoid.excludes(sld));
                         s.set_deck(seeds, Vec::new(), cx)
-                    },
+                    }
                     Err(message) => s.fail(message, cx),
                 }
             });
@@ -870,36 +873,36 @@ impl Viewer {
     fn status(&self) -> String {
         match (self.pending, self.stopped) {
             (Some(Pending::Reading), _) if matches!(self.frontier, Some(Frontier::Switch(_))) => {
-                "次のEagle起点から先読み中…"
+                "Preparing next Eagle image…"
             }
             (Some(Pending::Reading), _)
                 if matches!(self.frontier, Some(Frontier::Recommendations)) =>
             {
-                "Pinterestのおすすめを探索中…"
+                "Browsing recommendations…"
             }
             (Some(Pending::Reading), _) if self.candidates > 0 => {
-                return format!("先読み中 · 候補{}件", self.candidates);
+                return format!("Prefetching · queued: {}", self.candidates);
             }
-            (Some(Pending::Reading), _) => "関連ピンの大きい画像を確認中…",
-            (Some(Pending::LeavingBranch), _) => "別のEagle起点に切り替え中…",
-            (Some(Pending::SignIn), _) => "本人の操作待ち · 閉じて R で再開",
-            (_, Some(AccessStop::NeedsUser)) => "ログイン後 R で再開",
-            (_, Some(AccessStop::Forbidden)) => "アクセス拒否 · 権限確認まで停止",
-            (_, Some(AccessStop::RateLimited { .. })) => "利用制限 · 解除確認まで停止",
+            (Some(Pending::Reading), _) => "Checking image size…",
+            (Some(Pending::LeavingBranch), _) => "Switching Eagle images…",
+            (Some(Pending::SignIn), _) => "Close sign-in, then press R",
+            (_, Some(AccessStop::NeedsUser)) => "Sign in, then press R",
+            (_, Some(AccessStop::Forbidden)) => "Access denied · Stopped",
+            (_, Some(AccessStop::RateLimited { .. })) => "Rate limited · Stopped",
             (_, Some(stop)) => return stop.label(),
-            _ if self.browsing => "Eagleを読み込み中…",
-            _ if self.web_active && self.paused => "一時停止中",
-            _ if self.retry_after.is_some() => "通信の回復待ち · 自動再試行予定",
+            _ if self.browsing => "Loading Eagle…",
+            _ if self.web_active && self.paused => "Paused",
+            _ if self.retry_after.is_some() => "Waiting to retry…",
             _ if matches!(self.frontier, Some(Frontier::Recommendations)) => {
-                "Pinterestのおすすめを再確認待ち"
+                "Waiting for recommendations"
             }
-            _ if self.web_active && self.over_controls => "操作中 · 自動送り待機",
-            _ if self.web_active && self.loading => "次の画像を準備中…",
+            _ if self.web_active && self.over_controls => "Autoplay on hold",
+            _ if self.web_active && self.loading => "Preparing next image…",
             _ if self.web_active && self.candidates > 0 => {
-                return format!("再生中 · 候補{}件", self.candidates);
+                return format!("Playing · queued: {}", self.candidates);
             }
-            _ if self.web_active => "再生中",
-            _ => "未接続",
+            _ if self.web_active => "Playing",
+            _ => "Not connected",
         }
         .to_owned()
     }
@@ -908,7 +911,7 @@ impl Viewer {
         self.next_requested = false;
         self.stopped = Some(stop);
         let msg = if stop == AccessStop::NeedsUser {
-            "ログインが済んだら R で再開 · L で開く".to_string()
+            "L to sign in · R to resume".to_string()
         } else {
             stop.label()
         };
@@ -922,7 +925,7 @@ impl Viewer {
     }
     fn request(&mut self, login: bool, cx: &mut Context<Self>) {
         if self.restricted() {
-            self.toast("利用制限またはアクセス権限を確認してください");
+            self.toast("Check rate limits or access permissions.");
             cx.notify();
             return;
         }
@@ -1096,7 +1099,7 @@ impl Viewer {
             .keep_samples(self.visual.extra.clone(), &self.groups)
             .is_err()
         {
-            self.toast("類似方向を保存できませんでした");
+            self.toast("Could not save similarity data.");
         }
         self.visual.rebuild(&self.avoid);
     }
@@ -1206,7 +1209,7 @@ impl Viewer {
                     && (!self.web_active || self.frontier.is_none()) =>
             {
                 self.hold();
-                self.toast("ブラウザーを閉じました");
+                self.toast("Browser closed");
                 cx.notify();
             }
             Err(AccessStop::NeedsUser) if was == Some(Pending::Reading) => self.request(true, cx),
@@ -1318,7 +1321,7 @@ impl Viewer {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("画像または画像リストを開く".into()),
+            prompt: Some("Open images or an image list".into()),
         });
         cx.spawn(async move |this, cx| {
             let answer = files.await;
@@ -1327,7 +1330,7 @@ impl Viewer {
                 s.hold();
                 match answer {
                     Ok(Ok(Some(paths))) => s.open_paths(paths, cx),
-                    Ok(Err(_)) => s.fail("画像を選択できませんでした。", cx),
+                    Ok(Err(_)) => s.fail("Could not select images.", cx),
                     _ => cx.notify(),
                 }
             });
@@ -1357,9 +1360,7 @@ impl Viewer {
             let (mut seeds, pool): (Vec<_>, Vec<_>) =
                 rows.drain(..).partition(|s| s.related_to.is_none());
             if seeds.is_empty() {
-                return Err(
-                    "開ける画像がありません。または画像リストに起点がありません。".to_string(),
-                );
+                return Err("No readable images or starting point found.".to_string());
             }
             if is_queue {
                 shuffle_seeds(&mut seeds);
@@ -1480,7 +1481,7 @@ impl Viewer {
             return;
         };
         if self.avoid.add(&frame.slide, &self.groups).is_err() {
-            self.toast("Avoid 履歴を保存できませんでした");
+            self.toast("Could not save Avoid history.");
             cx.notify();
             return;
         }
@@ -1564,13 +1565,9 @@ impl Viewer {
         if self.avoid.remove(index, &self.groups).is_ok() {
             self.visual.rebuild(&self.avoid);
             self.undo_until = None;
-            self.toast(if self.panel {
-                "Avoid を解除しました"
-            } else {
-                "Avoid undone"
-            });
+            self.toast("Avoid undone");
         } else {
-            self.toast("Avoid 履歴を更新できませんでした");
+            self.toast("Could not update Avoid history.");
         }
         cx.notify();
     }
@@ -1846,7 +1843,7 @@ impl Viewer {
     }
     fn show(&mut self, index: usize, now: Displayed, rollover: bool, cx: &mut Context<Self>) {
         if self.web_active && self.history.record(&now.slide, rollover).is_err() {
-            self.toast("表示履歴を保存できませんでした");
+            self.toast("Could not save viewing history.");
         }
         if let Some(pin) = &now.slide.pin {
             if matches!(now.slide.source, Source::Eagle(_)) {
@@ -1916,10 +1913,10 @@ impl Viewer {
                 match result {
                     Ok(_) => {
                         s.saved.insert(path);
-                        let mut message = "Eagleに保存しました";
+                        let mut message = "Saved to Eagle";
                         if let Some(pin) = pin {
                             if s.web_active && s.avoid.saved(&pin, &s.groups).is_err() {
-                                message = "Eagleに保存済み・好みの記録は失敗しました";
+                                message = "Saved to Eagle. Could not record preference.";
                             }
                             s.registered.insert(pin);
                         }
@@ -1948,7 +1945,7 @@ impl Viewer {
         self.prefs.direction = direction;
         self.update_settings();
         if self.web_active {
-            self.toast("次の探索から反映します");
+            self.toast("Applies to the next search");
             cx.notify();
             return;
         }
@@ -2028,11 +2025,7 @@ impl Viewer {
             {
                 self.paused = !self.paused;
                 self.hold();
-                self.toast(if self.paused {
-                    "一時停止"
-                } else {
-                    "再生"
-                });
+                self.toast(if self.paused { "Paused" } else { "Playing" });
                 cx.notify();
             }
             _ => {}
@@ -2047,7 +2040,13 @@ impl Viewer {
         }
     }
     fn limits_panel(&self, prefs: Settings, cx: &mut Context<Self>) -> Div {
-        let days = [(1, "1日"), (7, "7日"), (30, "30日"), (0, "無制限")].map(|(n, text)| {
+        let days = [
+            (1, "1 day"),
+            (7, "7 days"),
+            (30, "30 days"),
+            (0, "No limit"),
+        ]
+        .map(|(n, text)| {
             button(text, true, n == prefs.cache_days)
                 .id(("days", n as usize))
                 .flex_1()
@@ -2065,7 +2064,7 @@ impl Viewer {
             (512, "512 MB"),
             (1024, "1 GB"),
             (5120, "5 GB"),
-            (0, "無制限"),
+            (0, "No limit"),
         ]
         .map(|(n, text)| {
             button(text, true, n == prefs.cache_mib)
@@ -2099,33 +2098,23 @@ impl Viewer {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(
-                        div()
-                            .text_lg()
-                            .text_color(rgb(TEXT))
-                            .child("画像キャッシュ"),
-                    )
-                    .child(label("保持期間（取得日から）"))
+                    .child(div().text_lg().text_color(rgb(TEXT)).child("Image cache"))
+                    .child(label("Keep images for"))
                     .child(div().flex().gap(px(6.)).children(days))
-                    .child(label("容量の目安"))
+                    .child(label("Storage limit"))
                     .child(div().flex().gap(px(6.)).children(sizes))
-                    .child(label(
-                        "適用すると古い画像から削除します。Eagleの画像は残ります。",
-                    ))
+                    .child(label("Only cached images are removed, oldest first."))
                     .child(
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(
-                                button("キャンセル", true, false)
-                                    .flex_1()
-                                    .h(px(44.))
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.limits = None;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(button("適用", true, true).flex_1().h(px(44.)).on_click(
+                            .child(button("Cancel", true, false).flex_1().h(px(44.)).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    s.limits = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(button("Apply", true, true).flex_1().h(px(44.)).on_click(
                                 cx.listener(move |s, _, _, cx| {
                                     let mut updated = s.prefs;
                                     updated.cache_days = prefs.cache_days;
@@ -2159,10 +2148,13 @@ impl Viewer {
         let view = self.avoid_view;
         let (n, info) = match view {
             AvoidView::Topics => (topics.len(), self.visual.status(&self.avoid)),
-            AvoidView::Tags => (tags.len(), "Eagle のタグ · 解除は同じタグ全体に適用".into()),
+            AvoidView::Tags => (
+                tags.len(),
+                "Changes apply to all images with the same Eagle tag.".into(),
+            ),
             AvoidView::History => (
                 entries.len(),
-                "過去の操作 · 取り消すとピンの除外も解除".into(),
+                "Undo also removes the pin from your exclusion list.".into(),
             ),
         };
         let cell = |text: String, width: f32| {
@@ -2175,17 +2167,17 @@ impl Viewer {
                 .child(text)
         };
         let (subject, number, level) = match view {
-            AvoidView::Topics => ("抑制する内容（推定）", "件数", "強さ"),
-            AvoidView::Tags => ("タグ名", "根拠", "状態"),
-            AvoidView::History => ("操作した画像の方向（推定）", "順番", ""),
+            AvoidView::Topics => ("Subject (estimated)", "Count", "Strength"),
+            AvoidView::Tags => ("Eagle tag", "Matches", "Status"),
+            AvoidView::History => ("Subject (estimated)", "Order", ""),
         };
         let pages = n.div_ceil(per_page).max(1);
         let page = page.min(pages - 1);
         let more = page + 1 < pages;
         let tabs = [
-            (AvoidView::Topics, "方向別", topics.len()),
-            (AvoidView::Tags, "タグ", tags.len()),
-            (AvoidView::History, "個別取消", entries.len()),
+            (AvoidView::Topics, "Subjects", topics.len()),
+            (AvoidView::Tags, "Tags", tags.len()),
+            (AvoidView::History, "History", entries.len()),
         ]
         .map(|(which, name, total)| {
             button(format!("{name}  {total}"), true, view == which)
@@ -2206,7 +2198,7 @@ impl Viewer {
                             if d.active > 0 && d.active < d.total {
                                 format!("{}/{}", d.active, d.total)
                             } else {
-                                format!("{}件", d.total)
+                                d.total.to_string()
                             },
                             d.strength(),
                             d.keys.clone(),
@@ -2218,8 +2210,8 @@ impl Viewer {
                         let off = self.avoid.exempt(tag);
                         (
                             tag.clone(),
-                            format!("{hits}件"),
-                            if off { "解除中" } else { "抑制中" },
+                            hits.to_string(),
+                            if off { "Off" } else { "On" },
                             vec![tag.clone()],
                             off,
                         )
@@ -2227,9 +2219,9 @@ impl Viewer {
                     AvoidView::History => {
                         let e = &entries[n - 1 - i];
                         let order = if i == 0 {
-                            "直近".to_owned()
+                            "Latest".to_owned()
                         } else {
-                            format!("{i}件前")
+                            format!("{i} back")
                         };
                         (
                             self.visual.history_title(&e.pin),
@@ -2253,11 +2245,11 @@ impl Viewer {
                     .child(
                         button(
                             if paused {
-                                "再適用"
+                                "Enable"
                             } else if view == AvoidView::History {
-                                "取消"
+                                "Undo"
                             } else {
-                                "解除"
+                                "Disable"
                             },
                             true,
                             false,
@@ -2280,7 +2272,7 @@ impl Viewer {
                             {
                                 s.visual.rebuild(&s.avoid);
                             } else {
-                                s.toast("抑制の変更を保存できませんでした");
+                                s.toast("Could not save Avoid changes.");
                             }
                             cx.notify();
                         })),
@@ -2288,9 +2280,9 @@ impl Viewer {
             })
             .collect::<Vec<_>>();
         let empty = match view {
-            AvoidView::Topics => "抑制中の類似方向はありません",
-            AvoidView::Tags => "抑制中のタグはありません",
-            AvoidView::History => "操作履歴はありません",
+            AvoidView::Topics => "No subjects to show",
+            AvoidView::Tags => "No tags to show",
+            AvoidView::History => "No Avoid history yet",
         };
         div()
             .absolute()
@@ -2316,7 +2308,7 @@ impl Viewer {
                             .flex()
                             .gap(px(16.))
                             .items_center()
-                            .child("Avoid 履歴")
+                            .child("Avoid history")
                             .child(label(format!("{} / {}", page + 1, pages))),
                     )
                     .child(div().grid().grid_cols(3).gap(px(6.)).children(tabs))
@@ -2330,7 +2322,7 @@ impl Viewer {
                             .child(div().flex_1().child(subject))
                             .child(cell(number.into(), 62.))
                             .child(cell(level.into(), 58.))
-                            .child(cell("操作".into(), 76.)),
+                            .child(cell("Action".into(), 76.)),
                     )
                     .child(
                         div()
@@ -2343,19 +2335,19 @@ impl Viewer {
                             }),
                     )
                     .child(label(if view == AvoidView::History {
-                        "ピンと、その操作による抑制を取り消します。"
+                        "Undo removes this exclusion and its effect on similar images."
                     } else {
                         if view == AvoidView::Topics
                             && topics.iter().any(|r| r.active > 0 && r.active < r.total)
                         {
-                            "一部＝抑制中の件数／合計。解除は行全体に適用。"
+                            "Partial: active / total. Disable turns off the entire row."
                         } else {
-                            "解除しても元のピンは除外されたままです。"
+                            "Disabling a rule keeps the original pins excluded."
                         }
                     }))
                     .child(
                         div().grid().grid_cols(3).gap(px(6.)).children([
-                            button("前のページ", page > 0, false)
+                            button("Previous", page > 0, false)
                                 .h(px(44.))
                                 .when(page > 0, |d| {
                                     d.on_click(cx.listener(move |s, _, _, cx| {
@@ -2363,20 +2355,18 @@ impl Viewer {
                                         cx.notify();
                                     }))
                                 }),
-                            button("次のページ", more, false)
-                                .h(px(44.))
-                                .when(more, |d| {
-                                    d.on_click(cx.listener(move |s, _, _, cx| {
-                                        s.avoid_page = Some(page + 1);
-                                        cx.notify();
-                                    }))
-                                }),
-                            button("設定へ戻る", true, false)
-                                .h(px(44.))
-                                .on_click(cx.listener(|s, _, _, cx| {
+                            button("Next", more, false).h(px(44.)).when(more, |d| {
+                                d.on_click(cx.listener(move |s, _, _, cx| {
+                                    s.avoid_page = Some(page + 1);
+                                    cx.notify();
+                                }))
+                            }),
+                            button("Back to settings", true, false).h(px(44.)).on_click(
+                                cx.listener(|s, _, _, cx| {
                                     s.avoid_page = None;
                                     cx.notify();
-                                })),
+                                }),
+                            ),
                         ]),
                     ),
             )
@@ -2392,9 +2382,9 @@ impl Viewer {
             && !self.selecting
             && self.pending != Some(Pending::SignIn);
         let model = match self.clip_ok {
-            None => "CLIP：動作確認中…",
-            Some(true) => "CLIP：利用可能（CPU・本体に内蔵）",
-            Some(false) => "CLIP：利用不可 · タグとピンの除外のみ",
+            None => "CLIP: Checking…",
+            Some(true) => "CLIP: Ready · Built in, runs on CPU",
+            Some(false) => "CLIP unavailable · Using tags and exact pins only",
         };
         div()
             .absolute()
@@ -2417,29 +2407,27 @@ impl Viewer {
                     .gap(px(12.))
                     .child(format!("pinterestDigger   v{}", update::CURRENT))
                     .child(label(u.message.clone()))
-                    .child(div().grid().grid_cols(3).gap(px(6.)).children(
-                        [
-                            button("更新を確認", can_check, false).h(px(44.)).when(
-                                can_check,
-                                |d| {
+                    .child(
+                        div().grid().grid_cols(3).gap(px(6.)).children([
+                            button("Check for updates", can_check, false)
+                                .h(px(44.))
+                                .when(can_check, |d| {
                                     d.on_click(cx.listener(|s, _, _, cx| {
                                         s.updates.check(true);
                                         cx.notify();
                                     }))
-                                },
-                            ),
-                            button("更新を取得", download, download).h(px(44.)).when(
-                                download,
-                                |d| {
+                                }),
+                            button("Download", download, download)
+                                .h(px(44.))
+                                .when(download, |d| {
                                     d.on_click(cx.listener(|s, _, _, cx| {
                                         s.updates.download();
                                         cx.notify();
                                     }))
-                                },
-                            ),
-                            button("再起動で適用", restart, restart).h(px(44.)).when(
-                                restart,
-                                |d| {
+                                }),
+                            button("Restart to apply", restart, restart)
+                                .h(px(44.))
+                                .when(restart, |d| {
                                     d.on_click(cx.listener(|s, _, _, cx| {
                                         if !s.saving
                                             && !s.selecting
@@ -2449,35 +2437,32 @@ impl Viewer {
                                             cx.notify();
                                         }
                                     }))
-                                },
-                            ),
-                        ],
-                    ))
-                    .child(label("更新の取得だけでは再起動しません。"))
-                    .child("画像の類似判定")
+                                }),
+                        ]),
+                    )
+                    .child(label("Downloading won’t restart the app."))
+                    .child("Image similarity")
                     .child(label(model))
                     .child(label(if self.clip_ok == Some(false) {
-                        "Windows Update を確認してください。"
+                        "Check Windows Update."
                     } else {
-                        "ローカルLLMの追加インストールは不要です。"
+                        "No local LLM installation needed."
                     }))
-                    .child(
-                        button("設定へ戻る", true, false)
-                            .h(px(44.))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.updates.open = false;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(button("Back to settings", true, false).h(px(44.)).on_click(
+                        cx.listener(|s, _, _, cx| {
+                            s.updates.open = false;
+                            cx.notify();
+                        }),
+                    )),
             )
     }
     fn update_settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let text = if self.updates.ready.is_some() {
-            "再起動で適用".to_string()
+            "Restart to apply".to_string()
         } else if self.updates.available() {
-            "更新あり".to_string()
+            "Update available".to_string()
         } else {
-            format!("v{} · 更新", update::CURRENT)
+            format!("v{} · Updates", update::CURRENT)
         };
         button(text, true, self.updates.available())
             .h(px(44.))
@@ -2513,7 +2498,7 @@ impl Viewer {
                 button(label, true, false).on_click(cx.listener(move |s, _, w, cx| f(s, w, cx)))
             };
         let speeds = Settings::SPEEDS.map(|seconds| {
-            button(format!("{seconds}秒"), true, self.prefs.seconds == seconds).on_click(
+            button(format!("{seconds} s"), true, self.prefs.seconds == seconds).on_click(
                 cx.listener(move |s, _, _, cx| {
                     s.prefs.seconds = seconds;
                     s.update_settings();
@@ -2522,9 +2507,9 @@ impl Viewer {
             )
         });
         let directions = [
-            (Direction::Deep, "深掘り"),
-            (Direction::Balanced, "ほどよく"),
-            (Direction::Roam, "寄り道"),
+            (Direction::Deep, "Deep"),
+            (Direction::Balanced, "Balanced"),
+            (Direction::Roam, "Roam"),
         ]
         .map(|(d, label)| {
             button(label, true, self.prefs.direction == d)
@@ -2549,7 +2534,7 @@ impl Viewer {
             .bg(rgba(0x000000ac))
             .child(
                 div()
-                    .w(px(465.))
+                    .w(px(490.))
                     .max_w_full()
                     .bg(rgb(PANEL))
                     .border_1()
@@ -2564,24 +2549,28 @@ impl Viewer {
                             .flex()
                             .justify_between()
                             .items_center()
-                            .child(div().text_lg().text_color(rgb(TEXT)).child("設定"))
-                            .child(button("Avoid履歴", true, false).h(px(44.)).on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    s.avoid_view = AvoidView::Topics;
-                                    s.avoid_page = Some(0);
-                                    cx.notify();
-                                }),
-                            ))
+                            .child(div().text_lg().text_color(rgb(TEXT)).child("Settings"))
+                            .child(
+                                button("Avoid history", true, false)
+                                    .px(px(7.))
+                                    .h(px(44.))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.avoid_view = AvoidView::Topics;
+                                        s.avoid_page = Some(0);
+                                        cx.notify();
+                                    })),
+                            )
                             .child(
                                 button(
                                     if self.prefs.show_cache {
-                                        "ホバー情報：ON"
+                                        "Hover info: On"
                                     } else {
-                                        "ホバー情報：OFF"
+                                        "Hover info: Off"
                                     },
                                     true,
                                     self.prefs.show_cache,
                                 )
+                                .px(px(7.))
                                 .min_h(px(44.))
                                 .on_click(cx.listener(
                                     |s, _, _, cx| {
@@ -2591,12 +2580,15 @@ impl Viewer {
                                     },
                                 )),
                             )
-                            .child(button("キャッシュ制限", true, false).h(px(44.)).on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    s.limits = Some(s.prefs);
-                                    cx.notify();
-                                }),
-                            ))
+                            .child(
+                                button("Cache limits", true, false)
+                                    .px(px(7.))
+                                    .h(px(44.))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.limits = Some(s.prefs);
+                                        cx.notify();
+                                    })),
+                            )
                             .child(
                                 icon_button(
                                     "settings-dismiss",
@@ -2607,22 +2599,22 @@ impl Viewer {
                                 .on_click(cx.listener(|s, _, _, cx| s.toggle_panel(cx))),
                             ),
                     )
-                    .child(label("1枚の表示時間"))
+                    .child(label("Time per image"))
                     .child(div().grid().grid_cols(4).gap(px(6.)).children(speeds))
-                    .child(label("探索の広さ"))
+                    .child(label("Exploration"))
                     .child(div().grid().grid_cols(3).gap(px(6.)).children(directions))
                     .child(
                         div()
                             .flex()
                             .justify_between()
                             .items_center()
-                            .child(label("Eagle・ピン · 長辺960px／短辺480px以上"))
+                            .child(label("Min. size: 960 × 480 px (either orientation)"))
                             .child(
                                 button(
                                     if self.prefs.skip_small {
-                                        "小さい画像を除外"
+                                        "Skip small images"
                                     } else {
-                                        "小さい画像も表示"
+                                        "Show small images"
                                     },
                                     true,
                                     self.prefs.skip_small,
@@ -2658,26 +2650,26 @@ impl Viewer {
                             .child(self.update_settings_button(cx).flex_shrink_0()),
                     )
                     .child(div().grid().grid_cols(3).gap(px(6.)).children([
-                        op("Eagleから開始", |s, _, cx| s.connect(cx), cx),
-                        op("画像を開く", |s, _, cx| s.choose(cx), cx),
-                        op("デモ再生", |s, _, cx| s.demo(cx), cx),
+                        op("Start from Eagle", |s, _, cx| s.connect(cx), cx),
+                        op("Open images", |s, _, cx| s.choose(cx), cx),
+                        op("Play demo", |s, _, cx| s.demo(cx), cx),
                     ]))
                     .child(
                         div().grid().grid_cols(3).gap(px(6.)).children([
                             op(
                                 if fullscreen {
-                                    "通常表示"
+                                    "Exit full screen"
                                 } else {
-                                    "フルスクリーン"
+                                    "Full screen"
                                 },
                                 |_, w, _| w.toggle_fullscreen(),
                                 cx,
                             ),
                             button(
                                 if self.web_active {
-                                    "ログイン (L)"
+                                    "Sign in (L)"
                                 } else {
-                                    "元ピンを開く"
+                                    "Open pin"
                                 },
                                 (pin.is_some() || self.web_active)
                                     && !self.restricted()
@@ -2692,7 +2684,7 @@ impl Viewer {
                                 }
                             })),
                             button(
-                                "再開 (R)",
+                                "Resume (R)",
                                 self.stopped.is_some() && !self.restricted(),
                                 false,
                             )
@@ -2796,7 +2788,7 @@ impl Render for Viewer {
             .overflow_hidden()
             .bg(rgb(BLACK))
             .text_color(rgb(TEXT))
-            .font_family("Yu Gothic UI")
+            .font_family("Segoe UI")
             .on_key_down(cx.listener(Self::key))
             .on_hover(cx.listener(|s, over: &bool, _, cx| {
                 // An occluding child rail can unhover the root without leaving the
@@ -2995,9 +2987,9 @@ impl Render for Viewer {
                 .error
                 .as_deref()
                 .unwrap_or(if self.browsing || self.loading {
-                    "画像を探しています…"
+                    "Finding images…"
                 } else {
-                    "画像を準備しています…"
+                    "Preparing images…"
                 })
                 .to_owned();
             window = window.child(
@@ -3018,11 +3010,11 @@ impl Render for Viewer {
                     .when(self.error.is_some(), |d| {
                         d.child(
                             div().grid().grid_cols(3).gap(px(8.)).children([
-                                button("Eagleに再接続", true, false)
+                                button("Reconnect Eagle", true, false)
                                     .on_click(cx.listener(|s, _, _, cx| s.connect(cx))),
-                                button("画像を開く", true, false)
+                                button("Open images", true, false)
                                     .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                                button("デモ再生", true, false)
+                                button("Play demo", true, false)
                                     .on_click(cx.listener(|s, _, _, cx| s.demo(cx))),
                             ]),
                         )
@@ -3114,7 +3106,7 @@ fn decode(slide: Slide, eagle: &Eagle, skip_small: bool) -> Result<Displayed, St
             || matches!(slide.source, Source::Local(_)) && slide.pin.is_some())
         && !pinterest_digger::gallery::usable_seed_resolution(width, height)
     {
-        return Err("十分な解像度の画像が見つかりません。".into());
+        return Err("No images meet the minimum size.".into());
     }
     let mut rgba = if width.max(height) > 2560 {
         image.thumbnail(2560, 2560).into_rgba8()
@@ -3133,9 +3125,9 @@ fn decode(slide: Slide, eagle: &Eagle, skip_small: bool) -> Result<Displayed, St
 }
 fn decode_local(path: PathBuf) -> Result<DynamicImage, String> {
     if !std::fs::metadata(&path).is_ok_and(|s| s.is_file() && s.len() <= 40_000_000) {
-        return Err("画像が見つからないか、ファイルが大きすぎます。".into());
+        return Err("Image missing or file too large.".into());
     }
-    let error = |_| "画像を読み取れませんでした。".to_owned();
+    let error = |_| "Could not read the image.".to_owned();
     let mut reader = ImageReader::open(path)
         .map_err(error)?
         .with_guessed_format()
@@ -3150,7 +3142,7 @@ fn decode_local(path: PathBuf) -> Result<DynamicImage, String> {
                 | image::ImageFormat::Bmp
         )
     ) {
-        return Err("対応していない画像形式です。".into());
+        return Err("Unsupported image format.".into());
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(8192);
@@ -3159,7 +3151,7 @@ fn decode_local(path: PathBuf) -> Result<DynamicImage, String> {
     reader.limits(limits);
     reader
         .decode()
-        .map_err(|_| "画像を開けないか、画像サイズが大きすぎます。".into())
+        .map_err(|_| "Cannot open image. It may be too large.".into())
 }
 fn demo_image(id: u8) -> DynamicImage {
     let (w, h) = if id.is_multiple_of(3) {

@@ -20,11 +20,11 @@ const PUBLIC: &[u8; 32] = include_bytes!("../assets/update-ed25519.pub");
 #[cfg(not(pd_qa))]
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 #[cfg(pd_qa)]
-pub const CURRENT: &str = "1.0.0";
-const VERIFY: &str = "更新ファイルを検証できません";
-const NETWORK: &str = "GitHub に接続できません";
-const IO: &str = "保存先の空き容量・書き込み権限を確認してください";
-const BAD: &str = "リリース情報を確認できません";
+pub const CURRENT: &str = "1.1.0";
+const VERIFY: &str = "Could not verify the update.";
+const NETWORK: &str = "Cannot reach GitHub.";
+const IO: &str = "Check free space and folder permissions.";
+const BAD: &str = "Could not read release information.";
 type Result<T> = std::result::Result<T, &'static str>;
 fn version(raw: &str) -> Option<[u32; 3]> {
     let mut parts = raw.split('.');
@@ -149,8 +149,8 @@ impl GitHub {
             .map_err(|_| NETWORK)?;
         match r.status().as_u16() {
             200 => {}
-            404 => return Err("公開版または配布ファイルが見つかりません"),
-            403 | 429 => return Err("GitHub の利用制限 · 後で再確認してください"),
+            404 => return Err("Release or download not found."),
+            403 | 429 => return Err("GitHub rate limit reached. Try again later."),
             _ => return Err(NETWORK),
         }
         if r.content_length().is_some_and(|n| n > limit) {
@@ -185,7 +185,7 @@ impl GitHub {
     }
     fn prepare(&self, wanted: &str) -> Result<Prepared> {
         if !newer(wanted) || self.latest()? != wanted {
-            return Err("公開版が変わりました。再確認してください");
+            return Err("The release changed. Check again.");
         }
         let base = format!("{}/{REPO}/releases/download/v{wanted}", self.web);
         let raw = self.get(format!("{base}/update.json"), 4096)?;
@@ -258,7 +258,7 @@ impl Prepared {
 // target path, executable arguments or a download URL from command line input.
 const HELPER: &str = "apply.exe";
 const OLD: &str = "previous.exe";
-const FAILED: &str = "再起動を準備できません。元の版を保持しました";
+const FAILED: &str = "Could not restart. Current version kept.";
 fn stage_name(name: &str) -> bool {
     name.strip_prefix(".pd-update-")
         .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -277,7 +277,7 @@ fn start_helper(stage: &Prepared) -> Result<()> {
     let exe = current()?;
     let dir = &stage.dir;
     if exe.file_name().and_then(|n| n.to_str()) != Some(EXE) {
-        return Err("ファイル名を pinterestDigger.exe に戻して再実行してください");
+        return Err("Rename the file to pinterestDigger.exe and retry.");
     }
     let helper = dir.join(HELPER);
     let old = read(&exe, LIMIT)?;
@@ -534,11 +534,11 @@ impl Updater {
             .unwrap_or_default();
         hint.latest = hint.latest.filter(|v| newer(v));
         let message = if std::env::var_os("PD_ROLLBACK").is_some() {
-            "更新に失敗し、元の版に戻しました".into()
+            "Update failed. Previous version restored.".into()
         } else if let Some(v) = &hint.latest {
-            format!("更新あり · v{v}")
+            format!("Update available · v{v}")
         } else {
-            "GitHub Releases の安定版を確認します".into()
+            "Check GitHub for a stable release.".into()
         };
         Self {
             path,
@@ -577,7 +577,7 @@ impl Updater {
         if !manual && !saved {
             return;
         }
-        self.job("GitHub に確認中…", || {
+        self.job("Checking GitHub…", || {
             GitHub::new()?.latest().map(Reply::Checked)
         });
     }
@@ -586,7 +586,7 @@ impl Updater {
             return;
         }
         if let Some(v) = self.hint.latest.clone() {
-            self.job("ダウンロード・署名検証中…", move || {
+            self.job("Downloading and verifying…", move || {
                 GitHub::new()?.prepare(&v).map(Reply::Prepared)
             });
         }
@@ -596,7 +596,7 @@ impl Updater {
             && let Some(stage) = self.ready.clone()
         {
             self.restarting = true;
-            self.job("再起動の準備中…", move || {
+            self.job("Preparing to restart…", move || {
                 start_helper(&stage)?;
                 Ok(Reply::Restart)
             });
@@ -636,9 +636,9 @@ impl Updater {
             }
             Ok(Reply::Checked(v)) => {
                 self.message = if newer(&v) {
-                    format!("更新あり · v{v}")
+                    format!("Update available · v{v}")
                 } else {
-                    "新しい安定版はありません".into()
+                    "You’re up to date.".into()
                 };
                 self.hint.latest = newer(&v).then_some(v);
                 if let Some(p) = &self.path {
@@ -646,7 +646,7 @@ impl Updater {
                 }
             }
             Ok(Reply::Prepared(stage)) => {
-                self.message = format!("v{} 署名確認済み · 再起動で適用", stage.version);
+                self.message = format!("v{} verified · Restart to apply", stage.version);
                 self.ready = Some(stage);
             }
             Ok(Reply::Restart) => {

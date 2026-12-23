@@ -90,7 +90,7 @@ pub fn related_slides(cache_dir: &Path, seed: &str, items: &[RelatedItem]) -> Ve
             let pin = pin_url(&item.pin)?;
             let path = cache_path_for_image(cache_dir, &item.pin, &item.image);
             let name = if item.name.trim().is_empty() {
-                "関連ピン".to_string()
+                "Related pin".to_string()
             } else {
                 item.name.trim().to_string()
             };
@@ -493,7 +493,9 @@ impl BrowserHost {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
                     class,
-                    windows::core::w!("Pinterest — ログイン後はこの画面を閉じて R で再開"),
+                    windows::core::w!(
+                        "Pinterest — After signing in, close this window and press R to resume"
+                    ),
                     WS_OVERLAPPEDWINDOW,
                     CW_USEDEFAULT,
                     CW_USEDEFAULT,

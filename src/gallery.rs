@@ -136,11 +136,10 @@ impl Settings {
     pub fn store(&self, path: Option<&Path>) -> Result<(), String> {
         let Some(path) = path else { return Ok(()) };
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| "設定の保存先を作れませんでした。")?;
+            std::fs::create_dir_all(parent).map_err(|_| "Could not create the settings folder.")?;
         }
-        let raw =
-            serde_json::to_vec_pretty(self).map_err(|_| "設定を読み書きできませんでした。")?;
-        std::fs::write(path, raw).map_err(|_| "設定を保存できませんでした。".into())
+        let raw = serde_json::to_vec_pretty(self).map_err(|_| "Could not encode settings.")?;
+        std::fs::write(path, raw).map_err(|_| "Could not save settings.".into())
     }
 }
 
@@ -210,31 +209,31 @@ pub fn local_slide(path: PathBuf) -> Option<Slide> {
 
 pub fn load_deck(path: &Path) -> Result<Vec<Slide>, String> {
     use std::io::Read;
-    let f = std::fs::File::open(path).map_err(|_| "画像リストを開けませんでした。")?;
+    let f = std::fs::File::open(path).map_err(|_| "Could not open the image list.")?;
     let mut raw = Vec::new();
     f.take(2_000_001)
         .read_to_end(&mut raw)
-        .map_err(|_| "画像リストを読み取れませんでした。")?;
+        .map_err(|_| "Could not read the image list.")?;
     if raw.len() > 2_000_000 {
-        return Err("画像リストが大きすぎます。".into());
+        return Err("The image list is too large.".into());
     }
     let rows: Vec<LocalRow> =
-        serde_json::from_slice(&raw).map_err(|_| "画像リストのJSON形式が不正です。")?;
+        serde_json::from_slice(&raw).map_err(|_| "Invalid image list JSON.")?;
     let dir = path.parent().unwrap_or(Path::new("."));
     let mut result = Vec::new();
     for row in rows {
         let pin = row
             .pin
             .as_deref()
-            .map(|s| pin_url(s).ok_or("画像リストのピンURLが無効です。"))
+            .map(|s| pin_url(s).ok_or("Invalid pin URL in the image list."))
             .transpose()?;
         let related_to = row
             .related_to
             .as_deref()
-            .map(|s| pin_url(s).ok_or("画像リストの起点URLが無効です。"))
+            .map(|s| pin_url(s).ok_or("Invalid starting URL in the image list."))
             .transpose()?;
         let Some(mut slide) = local_slide(dir.join(row.path)) else {
-            return Err("画像リストに開けない画像があります。".into());
+            return Err("An image in the list could not be opened.".into());
         };
         if let Some(name) = row.name.filter(|s| !s.trim().is_empty()) {
             slide.name = name.chars().take(250).collect();
@@ -244,7 +243,7 @@ pub fn load_deck(path: &Path) -> Result<Vec<Slide>, String> {
         result.push(slide);
     }
     if result.is_empty() {
-        return Err("画像リストが空です。".into());
+        return Err("The image list is empty.".into());
     }
     Ok(result)
 }

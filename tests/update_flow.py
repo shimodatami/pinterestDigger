@@ -46,10 +46,10 @@ def run(client, stage, mode):
 
         def do_GET(self):
             seen.append(self.path)
-            prefix = "/shimodatami/pinterestDigger/releases/download/v1.1.0/"
+            prefix = "/shimodatami/pinterestDigger/releases/download/v1.1.1/"
             if self.path == "/repos/shimodatami/pinterestDigger/releases/latest":
                 data = json.dumps(
-                    dict(tag_name="v1.1.0", draft=False, prerelease=False)
+                    dict(tag_name="v1.1.1", draft=False, prerelease=False)
                 ).encode()
             elif self.path in [
                 prefix + n for n in ("update.json", "update.sig", "pinterestDigger.exe")
