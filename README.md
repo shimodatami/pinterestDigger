@@ -37,6 +37,10 @@ The example above shows **6 s** per image and **Balanced** exploration. Choose *
 
 **Avoid history → Subjects** groups feedback by estimated subject. Identical descriptions share one row, but each group keeps its own similarity score. **Disable** pauses a rule without restoring excluded pins. Use **History → Undo** to undo one Avoid. **Tags** shows your original Eagle tags in their original language.
 
+One Avoid lowers the odds of near matches. With two or more similar examples, close matches go **in reserve**: even a previously viewed image takes priority over them. With three or more examples, very close matches are **blocked**, even if the queue runs short. The counts in **Subjects** cover analyzed cache entries, not the pins you explicitly avoided.
+
+The app checks new pins, cached images and selected Eagle starts, and checks the queue again before display. It does not delete filtered images or mark them as viewed. You can disable a subject without clearing the cache.
+
 ## Privacy and updates
 
 - Eagle is accessed locally. WebView2 manages the Pinterest session. The app keeps settings, viewing history, Avoid feedback and cached images on this PC. It does not send your pictures to an AI service. [CLIP](assets/CLIP.md) runs on the CPU using the Windows ONNX Runtime when available. Without it, exact exclusions and tag-based feedback still work.

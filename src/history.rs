@@ -110,22 +110,25 @@ impl History {
     // the pool is tiny, use the oldest instead of immediately bouncing back.
     #[cfg(test)]
     pub fn choose<'a>(&self, choices: impl Iterator<Item = &'a Slide>) -> Option<Slide> {
-        self.weighted(choices, |_| 1.0)
+        self.weighted(choices, |_| (false, false, 1.0))
     }
     pub fn weighted<'a>(
         &self,
         choices: impl Iterator<Item = &'a Slide>,
-        cost: impl Fn(&Slide) -> f64,
+        rank: impl Fn(&Slide) -> (bool, bool, f64),
     ) -> Option<Slide> {
         choices
             .min_by_key(|slide| {
+                let (reserve, limited, cost) = rank(slide);
                 let last = self.last(slide);
                 let recent = last != 0 && self.position - last < 24;
                 (
+                    reserve,
                     last > self.boundary,
                     last != 0,
                     if recent { last } else { 0 },
-                    draw(cost(slide)),
+                    limited && last == 0,
+                    draw(cost),
                 )
             })
             .cloned()

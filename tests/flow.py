@@ -132,9 +132,38 @@ def run(exe, root, scenario):
             "history",
             "history-eagle",
             "avoid-restart",
+            "avoid-seed",
+            "avoid-queued",
         ),
     )
-    Image.new("RGB", (1100, 700), RED).save(seed)
+    start = Image.new("RGB", (1100, 700), RED)
+    if scenario in ("avoid-cache", "avoid-queued"):
+        # Use a sailboat rather than a solid color: solid red and blue are
+        # near neighbors to CLIP. Keep the center red for the frame probe.
+        from PIL import ImageDraw
+
+        start = Image.new("RGB", (1100, 700), (65, 140, 210))
+        d = ImageDraw.Draw(start)
+        d.ellipse((580, 70, 700, 190), fill="gold")
+        d.polygon(
+            [
+                (0, 520),
+                (355, 105),
+                (550, 395),
+                (695, 280),
+                (1100, 510),
+                (1100, 700),
+                (0, 700),
+            ],
+            fill=(39, 83, 64),
+        )
+        d.polygon([(255, 222), (355, 105), (430, 216), (365, 189)], fill="white")
+        d.rectangle((0, 500, 1100, 700), fill=(63, 154, 178))
+        d.polygon([(400, 475), (550, 225), (550, 475)], fill="white")
+        d.polygon([(560, 255), (680, 475), (560, 475)], fill="orange")
+        d.polygon([(362, 490), (715, 490), (655, 550), (430, 550)], fill="brown")
+        start.paste(RED, (520, 320, 580, 380))
+    start.save(seed)
     for i, color in [("200", BLUE), ("300", GREEN)]:
         dims = (650, 420) if scenario == "small-off" else (1440, 960)
         Image.new("RGB", dims, color).save(root / (i + ".png"))
@@ -264,7 +293,7 @@ def run(exe, root, scenario):
             p = uri.path
             if p == "/":
                 feeds.append(time.monotonic())
-                if scenario == "feed-limited":
+                if scenario in ("feed-limited", "avoid-seed"):
                     self.send(b"limited", status=429)
                     return
                 if scenario == "slow-feed":
@@ -324,7 +353,13 @@ def run(exe, root, scenario):
                 if scenario == "avoid-first" and id == "100":
                     self.send(b"no related")
                     return
-                if scenario in ("history", "history-start", "upgrade"):
+                if scenario in (
+                    "history",
+                    "history-start",
+                    "upgrade",
+                    "avoid-tier",
+                    "avoid-reserve",
+                ):
                     self.send(b"denied", status=403)
                     return
                 if scenario in ("jump-late", "jump-limit") and id == "210":
@@ -598,6 +633,47 @@ def run(exe, root, scenario):
         )
     if scenario == "roam-lanes":
         prefs.write_text(json.dumps(dict(seconds=15, direction="Roam")))
+    if scenario in ("avoid-seed", "avoid-queued"):
+        profile = root / "pinterestDigger"
+        log = profile / "avoid.json"
+        if scenario == "avoid-seed":
+            sample = json.loads(log.read_bytes())["clip_v1"]["100"]
+        else:
+            sample = json.loads(log.read_bytes())["clip_v1"]["8310"]
+        entries = [dict(pin=str(i), image=None, root=None) for i in range(901, 904)]
+        log.write_text(
+            json.dumps(
+                dict(
+                    entries=entries,
+                    clip_v1={row["pin"]: sample for row in entries},
+                    paused_directions=["901"] if scenario == "avoid-queued" else [],
+                )
+            )
+        )
+        (profile / "view-history.jsonl").write_bytes(b"")
+    if scenario in ("avoid-tier", "avoid-reserve"):
+        import struct
+
+        profile = root / "pinterestDigger"
+        samples = {str(i): [10000] + [0] * 511 for i in range(901, 904)}
+        entries = [dict(pin=p, image=None, root=None) for p in samples]
+        # Blue is new, green has already played. Only the visual vote separates
+        # a strong block from a reserve; neither pin was explicitly avoided.
+        for pin, vector in [(200, [8000, 6000]), (300, [0, 10000])]:
+            digest = cached_fixture(root, pin, (root / f"{pin}.png").read_bytes())
+            meta = next((profile / "cache-sources").glob(f"*-{digest:016x}.pin"))
+            meta.with_suffix(".clip1").write_bytes(
+                struct.pack("<512h", *vector, *([0] * 510))
+            )
+        if scenario == "avoid-reserve":
+            entries.pop()
+            samples.pop("903")
+        (profile / "avoid.json").write_text(
+            json.dumps(dict(entries=entries, clip_v1=samples))
+        )
+        (profile / "view-history.jsonl").write_text(
+            json.dumps(["300", digest, False]) + "\n"
+        )
     if scenario == "avoid-cache":
         import io
 
@@ -731,6 +807,13 @@ def run(exe, root, scenario):
             print("PASS no-seeds", pages)
             return
         wait(lambda: reads, "Eagle seed")
+        if scenario == "avoid-seed":
+            wait(lambda: feeds or pages, "filtered Eagle handoff")
+            time.sleep(0.5)
+            assert not pages and len(feeds) == 1 and not posts, (pages, feeds)
+            assert not (profile / "view-history.jsonl").read_bytes()
+            print("PASS", scenario)
+            return
         wait(lambda: matches(RED), "red Eagle frame")
         print("seed rendered", samples[-1], flush=True)
         wait(lambda: pages, "normal Eagle launch navigates to seed")
@@ -744,6 +827,24 @@ def run(exe, root, scenario):
                     else []
                 )
 
+            if scenario in ("avoid-tier", "avoid-reserve"):
+                time.sleep(1.2)
+                key(hwnd, chr(39))
+                wait(lambda: not matches(RED), "cache transition")
+                time.sleep(0.65)
+                assert matches(GREEN), (
+                    "suppressed unread beat clean replay",
+                    samples[-1],
+                )
+                key(hwnd, chr(39))
+                time.sleep(1.0)
+                if scenario == "avoid-reserve":
+                    assert matches(BLUE), "reserve unavailable when only option left"
+                else:
+                    assert matches(GREEN), "strong match escaped via fallback"
+                assert pages == ["100"] and not posts
+                print("PASS", scenario)
+                return
             if scenario == "avoid-cache":
                 wait(
                     lambda: len(json.loads(log.read_bytes()).get("clip_v1", {})) == 3,
@@ -774,13 +875,19 @@ def run(exe, root, scenario):
                 wait(lambda: matches(GREEN), "recommendation after leaving only seed")
                 assert not posts and reads == ["START"] and len(feeds) == 1
                 return
-            if scenario == "avoid-restart":
-                assert (
-                    reads == ["SECOND"] and pages[0] == "400" and excluded() == ["100"]
-                )
-                key(hwnd, "E")
-                time.sleep(0.6)
-                assert reads == ["SECOND"] and not posts
+            if scenario in ("avoid-restart", "avoid-queued"):
+                if scenario == "avoid-restart":
+                    assert (
+                        reads == ["SECOND"]
+                        and pages[0] == "400"
+                        and excluded() == ["100"]
+                    )
+                    key(hwnd, "E")
+                    time.sleep(0.6)
+                    assert reads == ["SECOND"] and not posts
+                else:
+                    wait(lambda: "200" in pages, "live blue pin fetched")
+                    time.sleep(1.2)
                 # Let the new WebView finish mounting and the first live image
                 # reach the visual index before driving the settings panel.
                 source = log.parent / "cache-sources"
@@ -807,6 +914,25 @@ def run(exe, root, scenario):
                 click(-122, -172)
                 print("Avoid panel", root, flush=True)
                 center(hwnd, True).save(root / "avoid-panel.png")
+                if scenario == "avoid-queued":
+                    click(228, -70)
+                    assert not json.loads(log.read_bytes()).get("paused_directions")
+                    center(hwnd, True).save(root / "active-filter.png")
+                    key(hwnd, chr(113))
+                    time.sleep(0.6)
+                    key(hwnd, chr(39))
+                    time.sleep(1.5)
+                    frames = [
+                        json.loads(line)[0]
+                        for line in (profile / "view-history.jsonl")
+                        .read_bytes()
+                        .splitlines()
+                    ]
+                    assert "200" not in frames and not matches(BLUE) and not posts, (
+                        frames
+                    )
+                    print("PASS", scenario)
+                    return
                 assert len(json.loads(log.read_bytes())["clip_v1"]["100"]) == 512
                 click(228, -70)
                 paused = json.loads(log.read_bytes())
@@ -1641,6 +1767,8 @@ if __name__ == "__main__":
             run(exe, folder, "history-start")
         if mode == "history-eagle":
             run(exe, folder, "history-first")
-        if mode == "avoid-restart":
+        if mode == "avoid-queued":
+            run(exe, folder, "avoid-cache")
+        if mode in ("avoid-restart", "avoid-seed"):
             run(exe, folder, "avoid-first")
         run(exe, folder, mode)

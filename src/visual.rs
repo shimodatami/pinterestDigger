@@ -115,6 +115,25 @@ fn describe(center: &[f32]) -> String {
     }
     format!("{} · {}", first.1, first.2)
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Tier {
+    Normal,
+    Reserve,
+    Blocked,
+}
+
+#[derive(Clone, Copy)]
+struct Rating {
+    cost: f64,
+    tier: Tier,
+}
+impl Rating {
+    const NEUTRAL: Self = Self {
+        cost: 1.,
+        tier: Tier::Normal,
+    };
+}
+
 pub struct Topic {
     pub key: String,
     members: Vec<String>,
@@ -128,9 +147,9 @@ impl Topic {
         self.members.len()
     }
 
-    fn cost(&self, v: &[f32]) -> f64 {
+    fn rate(&self, v: &[f32]) -> Rating {
         if self.paused {
-            return 1.;
+            return Rating::NEUTRAL;
         }
         // One example is only a near-neighbour hint. Require agreement before
         // lowering the floor. Never add many weak votes into one broad penalty.
@@ -142,8 +161,21 @@ impl Topic {
             _ => (0.665, 24.),
         };
         let span = if self.count() == 1 { 0.06 } else { 0.17 };
-        let confidence = ((dot(&self.center, v) - floor) / span).clamp(0., 1.);
-        1. + peak * confidence as f64
+        let similarity = dot(&self.center, v);
+        let confidence = ((similarity - floor) / span).clamp(0., 1.);
+        // Require independent examples in the *same* cluster. A broad label or
+        // a sum of weak votes can never remove an image from rotation.
+        let tier = if self.count() >= 3 && similarity >= 0.78 {
+            Tier::Blocked
+        } else if self.count() >= 2 && similarity >= 0.72 {
+            Tier::Reserve
+        } else {
+            Tier::Normal
+        };
+        Rating {
+            cost: 1. + peak * confidence as f64,
+            tier,
+        }
     }
 }
 fn clusters(a: &Avoid, extra: &HashMap<String, Vec<i16>>) -> Vec<Topic> {
@@ -192,7 +224,8 @@ fn clusters(a: &Avoid, extra: &HashMap<String, Vec<i16>>) -> Vec<Topic> {
 pub struct Visual {
     pub directions: Vec<Topic>,
     vectors: HashMap<u64, Vector>,
-    costs: HashMap<u64, f64>,
+    ratings: HashMap<u64, Rating>,
+    seeds: HashMap<String, Vector>,
     pub extra: HashMap<String, Vec<i16>>,
     worker: Option<Worker>,
     queued: HashSet<JobKey>,
@@ -262,19 +295,41 @@ impl Visual {
             a.entries().iter().any(|e| &e.pin == id) && !a.samples().contains_key(id)
         });
         self.directions = clusters(a, &self.extra);
-        self.costs = self
+        self.ratings = self
             .vectors
             .iter()
-            .map(|(&id, v)| (id, self.score(v)))
+            .map(|(&id, v)| (id, self.rate(v)))
             .collect();
     }
+    fn rate(&self, v: &[f32]) -> Rating {
+        self.directions
+            .iter()
+            .fold(Rating::NEUTRAL, |mut result, d| {
+                let r = d.rate(v);
+                result.tier = result.tier.max(r.tier);
+                result.cost = result.cost.max(r.cost);
+                result
+            })
+    }
+    #[cfg(test)]
     fn score(&self, v: &[f32]) -> f64 {
-        self.directions.iter().map(|d| d.cost(v)).fold(1., f64::max)
+        self.rate(v).cost
+    }
+    fn rating(&self, s: &Slide) -> Rating {
+        if matches!(s.source, Source::Eagle(_)) {
+            return history::id(s)
+                .and_then(|pin| self.seeds.get(pin))
+                .map_or(Rating::NEUTRAL, |v| self.rate(v));
+        }
+        history::content(s)
+            .and_then(|k| self.ratings.get(&k).copied())
+            .unwrap_or(Rating::NEUTRAL)
     }
     pub fn cost(&self, s: &Slide) -> f64 {
-        history::content(s)
-            .and_then(|k| self.costs.get(&k).copied())
-            .unwrap_or(1.)
+        self.rating(s).cost
+    }
+    pub fn tier(&self, s: &Slide) -> Tier {
+        self.rating(s).tier
     }
     pub fn status(&self, a: &Avoid) -> String {
         let used: usize = self.directions.iter().map(|d| d.count()).sum();
@@ -294,29 +349,46 @@ impl Visual {
                 total - used
             );
         }
-        format!("Analyzed {used}/{total} · Subjects are estimates")
+        format!("Analyzed {used}/{total}")
     }
     pub fn queue(&mut self, s: &Slide, priority: bool) {
         if let (Source::Local(path), Some(key)) = (&s.source, history::content(s)) {
-            self.send(JobKey::Cache(key), path, priority);
+            self.send(JobKey::Cache(key), Input::File(path.to_owned()), priority);
         }
+    }
+    // Resolve only selected starts, never scan the entire Eagle library.
+    pub fn screen_seed(&mut self, s: &Slide, eagle: &crate::Eagle) -> bool {
+        let (Source::Eagle(id), Some(pin)) = (&s.source, history::id(s)) else {
+            return false;
+        };
+        if self.unavailable || !self.directions.iter().any(|d| !d.paused && d.count() >= 2) {
+            return false;
+        }
+        let key = JobKey::Eagle(pin.to_owned());
+        if !self.queued.contains(&key) {
+            self.send(key.clone(), Input::Seed(eagle.clone(), id.clone()), true);
+        }
+        self.queued.contains(&key)
     }
     pub fn eagle(&mut self, pin: String, path: &Path) {
         // A seed can be avoided again after Undo; do not reuse the completed job.
         self.finished.remove(&JobKey::Eagle(pin.clone()));
-        self.send(JobKey::Eagle(pin), path, true)
+        self.send(JobKey::Eagle(pin), Input::File(path.to_owned()), true)
     }
-    fn send(&mut self, key: JobKey, path: &Path, priority: bool) {
+    fn send(&mut self, key: JobKey, input: Input, priority: bool) {
         if self.unavailable || self.finished.contains(&key) {
             return;
         }
         if self.queued.insert(key.clone()) || priority {
             let w = self.worker.get_or_insert_with(Worker::start);
-            if w.send.send((key, path.to_owned(), priority)).is_err() {
+            if w.send.send((key, input, priority)).is_err() {
                 self.unavailable = true;
                 self.queued.clear();
             }
         }
+    }
+    pub fn working(&self) -> bool {
+        !self.queued.is_empty()
     }
     pub fn pending(&self, s: &Slide) -> bool {
         history::content(s).is_some_and(|k| self.queued.contains(&JobKey::Cache(k)))
@@ -338,6 +410,7 @@ impl Visual {
                     Ok(data) => data,
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(_) => {
+                        changed |= !self.queued.is_empty();
                         self.unavailable = true;
                         self.queued.clear();
                         break;
@@ -349,13 +422,14 @@ impl Visual {
                 match result {
                     Ok(Some(v)) => match key {
                         JobKey::Cache(id) => {
-                            self.costs.insert(id, self.score(&v));
+                            self.ratings.insert(id, self.rate(&v));
                             self.vectors.insert(id, v);
                         }
                         JobKey::Eagle(pin) => {
                             if a.entries().iter().any(|e| e.pin == pin) {
-                                self.extra.insert(pin, packed(&v));
+                                self.extra.insert(pin.clone(), packed(&v));
                             }
+                            self.seeds.insert(pin, v);
                         }
                     },
                     Err(()) => {
@@ -385,7 +459,11 @@ enum JobKey {
     Cache(u64),
     Eagle(String),
 }
-type Job = (JobKey, PathBuf, bool);
+enum Input {
+    File(PathBuf),
+    Seed(crate::Eagle, String),
+}
+type Job = (JobKey, Input, bool);
 struct Worker {
     send: mpsc::Sender<Job>,
     receive: mpsc::Receiver<(JobKey, Result<Option<Vector>, ()>)>,
@@ -415,10 +493,10 @@ impl Worker {
                 if matches!(key, JobKey::Cache(_)) && !seen.insert(key.clone()) {
                     continue;
                 }
-                let result = if matches!(key, JobKey::Cache(_)) {
-                    cached(&path)
-                } else {
-                    infer(&path)
+                let result = match path {
+                    Input::File(p) if matches!(key, JobKey::Cache(_)) => cached(&p),
+                    Input::File(p) => infer(&p),
+                    Input::Seed(eagle, id) => eagle.image_path(&id).map_or(Ok(None), |p| infer(&p)),
                 };
                 let fatal = result.is_err();
                 if done.send((key, result)).is_err() || fatal {
@@ -537,6 +615,27 @@ mod tests {
         println!(
             "sample by predicted auto/formal/other: {counts:?}, downranked {hits:?}, sum of weights {logits:?}"
         );
+    }
+    #[test]
+    fn tiers_require_both_repetition_and_similarity() {
+        let mut d = Topic {
+            key: "10".into(),
+            members: vec!["10".into()],
+            title: String::new(),
+            paused: false,
+            center: vec![1., 0.],
+            sum: vec![],
+        };
+        let vote = |d: &Topic, s: f32| d.rate(&[s, (1. - s * s).sqrt()]).tier;
+        assert_eq!(vote(&d, 1.), Tier::Normal);
+        d.members.push("20".into());
+        assert_eq!(vote(&d, 0.99), Tier::Reserve);
+        d.members.push("30".into());
+        assert_eq!(vote(&d, 0.71), Tier::Normal);
+        assert_eq!(vote(&d, 0.75), Tier::Reserve);
+        assert_eq!(vote(&d, 0.8), Tier::Blocked);
+        d.paused = true;
+        assert_eq!(vote(&d, 1.), Tier::Normal);
     }
     #[test]
     fn identical_labels_share_controls_not_scoring() {

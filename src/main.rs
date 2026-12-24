@@ -23,6 +23,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use visual::Tier;
 
 const TITLE: &str = "pinterestDigger";
 const BLACK: u32 = 0x090909;
@@ -403,17 +404,12 @@ impl Viewer {
                     s.index_visual();
                     s.cached_images.extend(paths);
                     if s.web_active
-                        && s.cursor.is_none()
-                        && s.deck.is_empty()
-                        && !s.seen.is_empty()
-                        && !s.browsing
-                        && s.pending != Some(Pending::SignIn)
-                        && s.stopped.is_none()
-                        && let Some(first) = s.pick_replay()
+                        && !s.loading
+                        && let Some(i) = s.desired
                     {
-                        s.deck.push(first);
-                        s.find_start(cx);
+                        s.jump(i, cx);
                     }
+                    s.start_cached(cx);
                     s.fulfill_next(cx);
                     cx.notify();
                 });
@@ -627,10 +623,17 @@ impl Viewer {
             }
         }
         let was_waiting = self.pending.is_some();
-        if self.visual.collect(&self.avoid) {
+        let analyzed = self.visual.collect(&self.avoid);
+        if analyzed {
             if !self.visual.feedback_pending(&self.avoid) {
                 self.learn();
             }
+            if !self.loading
+                && let Some(i) = self.desired
+            {
+                self.jump(i, cx);
+            }
+            self.start_cached(cx);
             if self.avoid_page.is_some() {
                 cx.notify();
             }
@@ -640,7 +643,7 @@ impl Viewer {
             self.prune_cache(cx);
         }
         if self.next_requested
-            && (self.next_index(1).is_some() || (was_waiting && self.pending.is_none()))
+            && (analyzed || self.next_index(1).is_some() || (was_waiting && self.pending.is_none()))
         {
             self.fulfill_next(cx);
         }
@@ -661,9 +664,13 @@ impl Viewer {
         {
             return;
         }
-        let ahead = self
-            .cursor
-            .map_or(0, |i| self.deck.len().saturating_sub(i + 1));
+        let ahead = self.cursor.map_or(0, |i| {
+            self.deck[i + 1..]
+                .iter()
+                .filter(|s| self.normal(s))
+                .take(3)
+                .count()
+        });
         if ahead > 2
             || (ahead == 2
                 && !matches!(
@@ -932,6 +939,22 @@ impl Viewer {
         if self.pending.is_some() || (!login && !self.web_active) || self.browsing {
             return;
         }
+        // A late reply from the previous branch can arrive before the newly
+        // selected Eagle start is screened. Don't start its page in that gap.
+        if !login && self.desired.is_some() && !self.loading {
+            return;
+        }
+        if !login && let Some(Frontier::Switch(seed)) = &self.frontier {
+            if self.visual.feedback_pending(&self.avoid)
+                || self.visual.screen_seed(seed, &self.eagle)
+            {
+                return;
+            }
+            if !self.normal(seed) {
+                self.retire_route();
+                return;
+            }
+        }
         let Some(site) = self.launch.site else { return };
         let action = if login {
             self.next_requested = false;
@@ -1008,7 +1031,7 @@ impl Viewer {
         pool.iter()
             .enumerate()
             .rev()
-            .filter(|(_, s)| !self.avoid.excludes(s))
+            .filter(|(_, s)| self.normal(s))
             .min_by_key(|(_, slide)| {
                 let last = self.history.last(slide);
                 let overlap = slide
@@ -1021,7 +1044,7 @@ impl Viewer {
                 if weighted {
                     (
                         last != 0,
-                        history::draw(self.avoid.cost(slide) * (1.0 + overlap as f64)),
+                        history::draw(self.weight(slide) * (1.0 + overlap as f64)),
                         last,
                     )
                 } else {
@@ -1102,6 +1125,11 @@ impl Viewer {
             self.toast("Could not save similarity data.");
         }
         self.visual.rebuild(&self.avoid);
+    }
+    // Normal candidates can enter the queue directly. Reserve images must
+    // come through the cache lottery, after all available normal replays.
+    fn normal(&self, s: &Slide) -> bool {
+        !self.avoid.excludes(s) && !self.visual.pending(s) && self.visual.tier(s) == Tier::Normal
     }
     fn weight(&self, s: &Slide) -> f64 {
         self.avoid.cost(s) * self.visual.cost(s)
@@ -1254,7 +1282,7 @@ impl Viewer {
                 }
                 match self.frontier.take() {
                     Some(Frontier::Switch(seed)) => {
-                        if !self.history.viewed(&seed) {
+                        if !self.history.viewed(&seed) && self.normal(&seed) {
                             self.deck.push(seed);
                         }
                         self.branch_len = 0;
@@ -1271,12 +1299,14 @@ impl Viewer {
                     let count = self.supply.entry(root).or_default();
                     *count += 1;
                     let retire = exhausted(self.prefs.direction, *count);
-                    let skip = !accepts(self.weight(&slide), rand::random());
+                    let skip = !self.normal(&slide)
+                        || self.visual.feedback_pending(&self.avoid)
+                        || (self.indexing && !self.avoid.entries().is_empty())
+                        || !accepts(self.weight(&slide), rand::random());
                     if skip {
                         self.deferred = history::content(&slide);
                     }
                     if !skip
-                        && !self.avoid.excludes(&slide)
                         && self.history.last(&slide) == 0
                         && !self.deck[queued..].iter().any(|s| history::same(s, &slide))
                     {
@@ -1295,12 +1325,8 @@ impl Viewer {
                 }
                 if self.cursor.is_none() {
                     if self.deck.is_empty() {
-                        // The first response may itself be a previously visited pin.
-                        if let Some(first) = self.pick_replay() {
-                            self.deck.push(first);
-                        }
-                    }
-                    if !self.deck.is_empty() {
+                        self.start_cached(cx);
+                    } else if self.desired.is_none() {
                         self.find_start(cx);
                     }
                 } else if self.next_requested {
@@ -1389,8 +1415,7 @@ impl Viewer {
         if self.web_active {
             let mut i = self.cursor.map_or(-1, |x| x as isize) + delta;
             while i >= 0 && (i as usize) < self.deck.len() {
-                if !self.bad.contains(&(i as usize)) && !self.avoid.excludes(&self.deck[i as usize])
-                {
+                if !self.bad.contains(&(i as usize)) && self.normal(&self.deck[i as usize]) {
                     return Some(i as usize);
                 }
                 i += delta;
@@ -1420,7 +1445,10 @@ impl Viewer {
         self.web_active
             && self.cursor.is_some()
             && self.stopped != Some(AccessStop::NeedsUser)
-            && (self.stopped.is_none() || self.indexing || self.replays().next().is_some())
+            && (self.stopped.is_none()
+                || self.indexing
+                || self.visual.working()
+                || self.replays().next().is_some())
     }
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.browsing || self.pending == Some(Pending::SignIn) {
@@ -1454,7 +1482,11 @@ impl Viewer {
             && let Some(slide) = self.pick_replay()
         {
             self.load(None, slide, cx);
-        } else if self.stopped.is_some() && !self.loading && !self.indexing {
+        } else if self.stopped.is_some()
+            && !self.loading
+            && !self.indexing
+            && !self.visual.working()
+        {
             self.next_requested = false;
         }
     }
@@ -1582,7 +1614,7 @@ impl Viewer {
         let start = self.cursor? + 1;
         (start..self.deck.len()).find(|i| {
             !self.bad.contains(i)
-                && !self.avoid.excludes(&self.deck[*i])
+                && self.normal(&self.deck[*i])
                 && matches!(self.deck[*i].source, Source::Eagle(_))
                 && !self.history.viewed(&self.deck[*i])
         })
@@ -1600,7 +1632,7 @@ impl Viewer {
                 || matches!(self.frontier, Some(Frontier::Switch(_)))
                 || self.seeds.iter().rev().any(|s| {
                     s.pin.as_ref().is_some_and(|p| !self.seen.contains(p))
-                        && !self.avoid.excludes(s)
+                        && self.normal(s)
                         && self.current.as_ref().is_none_or(|c| c.slide.pin != s.pin)
                 })
                 || self.alternate_seeds().next().is_some())
@@ -1608,7 +1640,7 @@ impl Viewer {
     fn alternate_seeds(&self) -> impl Iterator<Item = &Slide> {
         let last = self.last_seed.as_ref();
         self.library.iter().filter(move |s| {
-            !self.avoid.excludes(s)
+            self.normal(s)
                 && s.pin.as_ref() != last
                 && self.current.as_ref().is_none_or(|c| c.slide.pin != s.pin)
         })
@@ -1680,16 +1712,33 @@ impl Viewer {
             self.stopped = None;
             self.retry_after = None;
             self.retry_delay = FEED_INTERVAL;
-            if self.pending.is_none() {
-                self.request(false, cx);
-            }
         }
         self.hold();
         self.jump(start, cx);
+        if queued.is_none()
+            && self.pending.is_none()
+            && matches!(self.frontier, Some(Frontier::Pin(_)))
+        {
+            self.request(false, cx);
+        }
         cx.notify();
     }
     fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
         self.desired = Some(index);
+        if self.web_active {
+            let slide = &self.deck[index];
+            if (self.indexing && !self.avoid.entries().is_empty())
+                || self.visual.feedback_pending(&self.avoid)
+                || self.visual.pending(slide)
+                || self.visual.screen_seed(slide, &self.eagle)
+            {
+                return;
+            }
+            if !self.playable(slide) {
+                self.skip_filtered(index, cx);
+                return;
+            }
+        }
         if self.cache.as_ref().is_some_and(|(i, _)| *i == index) {
             let (_, ready) = self.cache.take().unwrap();
             self.show(index, ready, false, cx);
@@ -1697,10 +1746,65 @@ impl Viewer {
             self.load(Some(index), self.deck[index].clone(), cx);
         }
     }
+    // Repeat the decision at commit time: feedback can change during a decode.
+    fn playable(&self, slide: &Slide) -> bool {
+        if self.avoid.excludes(slide)
+            || self.visual.pending(slide)
+            || self.visual.feedback_pending(&self.avoid)
+        {
+            return false;
+        }
+        match self.visual.tier(slide) {
+            Tier::Blocked => false,
+            Tier::Reserve => {
+                matches!(slide.source, Source::Local(_)) && !self.replays().any(|s| self.normal(s))
+            }
+            Tier::Normal => true,
+        }
+    }
+    fn skip_filtered(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.desired = None;
+        self.cache = None;
+        if index + 1 == self.deck.len() && matches!(self.deck[index].source, Source::Eagle(_)) {
+            self.deck.pop();
+            if !self.restricted() && self.stopped.is_none() {
+                self.retire_route();
+            }
+        }
+        if self.cursor.is_none() {
+            if let Some(next) = self.next_index(1) {
+                self.jump(next, cx);
+            } else {
+                self.start_cached(cx);
+            }
+        } else {
+            self.next_requested = true;
+            self.fulfill_next(cx);
+        }
+        self.fill_web(cx);
+        cx.notify();
+    }
+    fn start_cached(&mut self, cx: &mut Context<Self>) {
+        if self.web_active
+            && self.cursor.is_none()
+            && self.deck.is_empty()
+            && !self.seen.is_empty()
+            && !self.browsing
+            && !self.panel
+            && self.stopped.is_none()
+            && self.pending != Some(Pending::SignIn)
+            && let Some(first) = self.pick_replay()
+        {
+            self.deck.push(first);
+            self.jump(0, cx);
+        }
+    }
     fn replays(&self) -> impl Iterator<Item = &Slide> {
         self.reserve.values().filter(|slide| {
             !(self.pending.is_some() && matches!(&slide.source,Source::Local(path) if self.displaced.contains(path)))
                 && !self.avoid.excludes(slide)
+                && !self.visual.pending(slide)
+                && self.visual.tier(slide) != Tier::Blocked
                 && self.current.as_ref().is_none_or(|current| !history::same(&current.slide,slide))
                 && !matches!(&self.frontier,Some(Frontier::Switch(seed)) if history::same(seed,slide))
         })
@@ -1720,31 +1824,25 @@ impl Viewer {
             *recent.entry(root).or_default() += 1;
         }
         // Keep an overrepresented source in reserve when there is no alternative.
-        let allowed = |s: &&Slide| {
+        let allowed = |s: &Slide| {
             !(self.deferred.is_some() && history::content(s) == self.deferred)
                 && s.related_to
                     .as_deref()
                     .is_none_or(|id| recent.get(id).copied().unwrap_or_default() < cap)
         };
-        // Do not start a new cycle just because a background batch is incomplete.
-        let fresh = |s: &&Slide| self.history.last(s) == 0;
-        self.history
-            .weighted(
-                self.replays()
-                    .filter(fresh)
-                    .filter(allowed)
-                    .filter(|s| !self.visual.pending(s)),
-                |s| self.weight(s),
+        // A clean replay beats a withheld first view. Never use an unfinished
+        // embedding as a neutral vote, even when the fresh pool is empty.
+        if self.visual.feedback_pending(&self.avoid) {
+            return None;
+        }
+        self.history.weighted(self.replays(), |s| {
+            let limited = !allowed(s);
+            (
+                self.visual.tier(s) == Tier::Reserve,
+                limited,
+                self.weight(s) * if limited { 12. } else { 1. },
             )
-            .or_else(|| {
-                self.history
-                    .weighted(self.replays().filter(fresh), |s| self.weight(s))
-            })
-            .or_else(|| {
-                self.history.weighted(self.replays(), |s| {
-                    self.weight(s) * if allowed(&s) { 1. } else { 12. }
-                })
-            })
+        })
     }
     fn bridge(&mut self, cx: &mut Context<Self>) {
         let prior = self.pick_replay();
@@ -1842,6 +1940,10 @@ impl Viewer {
         .detach();
     }
     fn show(&mut self, index: usize, now: Displayed, rollover: bool, cx: &mut Context<Self>) {
+        if self.web_active && !self.playable(&now.slide) {
+            self.skip_filtered(index, cx);
+            return;
+        }
         if self.web_active && self.history.record(&now.slide, rollover).is_err() {
             self.toast("Could not save viewing history.");
         }
@@ -2147,7 +2249,23 @@ impl Viewer {
         let tags = &self.avoid.tags;
         let view = self.avoid_view;
         let (n, info) = match view {
-            AvoidView::Topics => (topics.len(), self.visual.status(&self.avoid)),
+            AvoidView::Topics => {
+                let (mut blocked, mut held) = (0, 0);
+                for s in self.reserve.values().filter(|s| !self.avoid.excludes(s)) {
+                    match self.visual.tier(s) {
+                        Tier::Blocked => blocked += 1,
+                        Tier::Reserve => held += 1,
+                        Tier::Normal => {}
+                    }
+                }
+                (
+                    topics.len(),
+                    format!(
+                        "{} · Cache: {blocked} blocked, {held} in reserve",
+                        self.visual.status(&self.avoid)
+                    ),
+                )
+            }
             AvoidView::Tags => (
                 tags.len(),
                 "Changes apply to all images with the same Eagle tag.".into(),
