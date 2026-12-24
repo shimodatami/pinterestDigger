@@ -304,6 +304,7 @@ struct Viewer {
     pause_until: Option<Instant>,
     deferred: Option<u64>,
     recent_supply: VecDeque<String>,
+    recent_subjects: VecDeque<Option<&'static str>>,
     undo_until: Option<Instant>,
     indexing: bool,
     next_requested: bool,
@@ -446,6 +447,7 @@ impl Viewer {
             pause_until: None,
             deferred: None,
             recent_supply: VecDeque::new(),
+            recent_subjects: VecDeque::new(),
             undo_until: None,
             indexing,
             next_requested: false,
@@ -823,6 +825,7 @@ impl Viewer {
         self.deferred = None;
         self.supply.clear();
         self.recent_supply.clear();
+        self.recent_subjects.clear();
         self.library.clear();
         self.displaced.clear();
         self.routes.clear();
@@ -950,7 +953,7 @@ impl Viewer {
             {
                 return;
             }
-            if !self.normal(seed) {
+            if !self.normal(seed) || self.cooling(seed) {
                 self.retire_route();
                 return;
             }
@@ -1131,6 +1134,20 @@ impl Viewer {
     fn normal(&self, s: &Slide) -> bool {
         !self.avoid.excludes(s) && !self.visual.pending(s) && self.visual.tier(s) == Tier::Normal
     }
+    // Count actual displays, not speculative downloads. Keep an immediate
+    // repeat or a third match within eight frames as a playable fallback.
+    fn cooling(&self, s: &Slide) -> bool {
+        let Some(id) = self.visual.subject_id(s) else {
+            return false;
+        };
+        self.recent_subjects.back() == Some(&Some(id))
+            || self
+                .recent_subjects
+                .iter()
+                .filter(|p| **p == Some(id))
+                .nth(1)
+                .is_some()
+    }
     fn weight(&self, s: &Slide) -> f64 {
         self.avoid.cost(s) * self.visual.cost(s)
     }
@@ -1300,6 +1317,7 @@ impl Viewer {
                     *count += 1;
                     let retire = exhausted(self.prefs.direction, *count);
                     let skip = !self.normal(&slide)
+                        || self.cooling(&slide)
                         || self.visual.feedback_pending(&self.avoid)
                         || (self.indexing && !self.avoid.entries().is_empty())
                         || !accepts(self.weight(&slide), rand::random());
@@ -1414,13 +1432,20 @@ impl Viewer {
         }
         if self.web_active {
             let mut i = self.cursor.map_or(-1, |x| x as isize) + delta;
+            let mut fallback = None;
             while i >= 0 && (i as usize) < self.deck.len() {
-                if !self.bad.contains(&(i as usize)) && self.normal(&self.deck[i as usize]) {
-                    return Some(i as usize);
+                let index = i as usize;
+                let slide = &self.deck[index];
+                if !self.bad.contains(&index) && self.normal(slide) {
+                    if delta < 0 || !self.cooling(slide) {
+                        return Some(index);
+                    }
+                    fallback.get_or_insert(index);
                 }
                 i += delta;
             }
-            return None;
+            return fallback
+                .filter(|_| !self.replays().any(|s| self.normal(s) && !self.cooling(s)));
         }
         let n = self.deck.len() as isize;
         let base = self
@@ -1838,9 +1863,15 @@ impl Viewer {
         self.history.weighted(self.replays(), |s| {
             let limited = !allowed(s);
             (
-                self.visual.tier(s) == Tier::Reserve,
+                if self.visual.tier(s) == Tier::Reserve {
+                    history::Priority::Reserve
+                } else if self.cooling(s) {
+                    history::Priority::Cooldown
+                } else {
+                    history::Priority::Regular
+                },
                 limited,
-                self.weight(s) * if limited { 12. } else { 1. },
+                self.weight(s),
             )
         })
     }
@@ -1950,6 +1981,13 @@ impl Viewer {
         if let Some(pin) = &now.slide.pin {
             if matches!(now.slide.source, Source::Eagle(_)) {
                 self.last_seed = Some(pin.clone());
+            }
+        }
+        if self.web_active {
+            self.recent_subjects
+                .push_back(self.visual.subject_id(&now.slide));
+            if self.recent_subjects.len() > 8 {
+                self.recent_subjects.pop_front();
             }
         }
         self.recent_supply

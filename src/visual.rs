@@ -97,13 +97,97 @@ static ANCHORS: LazyLock<Vec<Anchor>> = LazyLock::new(|| {
         .map(|(key, group, detail, v)| (key, group, detail, unpack(&v).unwrap()))
         .collect()
 });
-// Describe the same unit vector used by the sampler. A label never enters the score.
-fn describe(center: &[f32]) -> String {
+// Use anchor IDs, never the display string. Uncertain assignments cannot
+// teach a rule or hard-block a picture. No medium or broad people category
+// can become a subject ban, even after many Avoid presses.
+#[derive(Clone, Copy)]
+struct Subject {
+    id: &'static str,
+    name: &'static str,
+    confident: bool,
+}
+fn subject(v: &[f32]) -> Option<Subject> {
+    let ranks = ranked(v);
+    let (best, (id, name, _, _)) = *ranks.first()?;
+    if best < 0.18 || id == "other" {
+        return None;
+    }
+    let confident = ranks.iter().all(|(s, a)| a.0 == *id || best - *s >= 0.009);
+    Some(Subject {
+        id,
+        name,
+        confident,
+    })
+}
+fn specific(id: &str) -> bool {
+    matches!(
+        id,
+        "auto"
+            | "formal"
+            | "bike"
+            | "cycle"
+            | "rail"
+            | "flight"
+            | "boat"
+            | "wedding"
+            | "swim"
+            | "food"
+    )
+}
+struct SubjectRule {
+    id: &'static str,
+    name: &'static str,
+    count: usize,
+    paused: bool,
+}
+fn subject_rules(
+    topics: &[Topic],
+    a: &Avoid,
+    extra: &HashMap<String, Vec<i16>>,
+) -> Vec<SubjectRule> {
+    let mut votes = HashMap::new();
+    for t in topics.iter().filter(|t| !t.paused) {
+        for pin in &t.members {
+            let Some(s) = a
+                .samples()
+                .get(pin)
+                .or_else(|| extra.get(pin))
+                .and_then(|data| unpack(data))
+                .and_then(|v| subject(&v))
+                .filter(|s| s.confident && specific(s.id))
+            else {
+                continue;
+            };
+            let (count, groups) = votes.entry((s.id, s.name)).or_insert((0, HashSet::new()));
+            *count += 1;
+            groups.insert(&t.key);
+        }
+    }
+    let mut rules = Vec::new();
+    for ((id, name), (count, groups)) in votes {
+        if count >= 5 && groups.len() >= 2 {
+            rules.push(SubjectRule {
+                id,
+                name,
+                count,
+                paused: a.paused(&format!("subject:{id}")),
+            });
+        }
+    }
+    rules.sort_by_key(|r| (std::cmp::Reverse(r.count), r.id));
+    rules
+}
+
+fn ranked(center: &[f32]) -> Vec<(f32, &'static Anchor)> {
     let mut ranks = ANCHORS
         .iter()
         .map(|item| (dot(center, &item.3), item))
         .collect::<Vec<_>>();
     ranks.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranks
+}
+fn describe(center: &[f32]) -> String {
+    let ranks = ranked(center);
     let (score, first) = ranks[0];
     if score < 0.18 || first.0 == "other" {
         return "Unidentified subject".into();
@@ -126,11 +210,13 @@ pub enum Tier {
 struct Rating {
     cost: f64,
     tier: Tier,
+    subject: Option<Subject>,
 }
 impl Rating {
     const NEUTRAL: Self = Self {
         cost: 1.,
         tier: Tier::Normal,
+        subject: None,
     };
 }
 
@@ -163,18 +249,26 @@ impl Topic {
         let span = if self.count() == 1 { 0.06 } else { 0.17 };
         let similarity = dot(&self.center, v);
         let confidence = ((similarity - floor) / span).clamp(0., 1.);
-        // Require independent examples in the *same* cluster. A broad label or
-        // a sum of weak votes can never remove an image from rotation.
+        // A normalized two-image center can look much closer than either
+        // member. Compare the actual mean cosine before withholding anything.
+        let loose_pair = self.count() == 2 && dot(&self.sum, v) * 0.5 < 0.76;
         let tier = if self.count() >= 3 && similarity >= 0.78 {
             Tier::Blocked
-        } else if self.count() >= 2 && similarity >= 0.72 {
+        } else if (self.count() >= 3 && similarity >= 0.72) || (self.count() == 2 && !loose_pair) {
             Tier::Reserve
         } else {
             Tier::Normal
         };
+        let penalty = peak * confidence as f64;
         Rating {
-            cost: 1. + peak * confidence as f64,
+            cost: 1.
+                + if loose_pair {
+                    penalty.min(0.8)
+                } else {
+                    penalty
+                },
             tier,
+            subject: None,
         }
     }
 }
@@ -225,7 +319,8 @@ pub struct Visual {
     pub directions: Vec<Topic>,
     vectors: HashMap<u64, Vector>,
     ratings: HashMap<u64, Rating>,
-    seeds: HashMap<String, Vector>,
+    seeds: HashMap<String, (Vector, Rating)>,
+    rules: Vec<SubjectRule>,
     pub extra: HashMap<String, Vec<i16>>,
     worker: Option<Worker>,
     queued: HashSet<JobKey>,
@@ -255,8 +350,7 @@ impl Summary {
     }
 }
 impl Visual {
-    // Labels group controls, never vectors. One ambiguous label may represent
-    // unrelated pictures; do not average their scores or turn singles into a ban.
+    // A shared display title never merges independent visual centers.
     pub fn summary(&self) -> Vec<Summary> {
         let mut index = HashMap::new();
         let mut rows: Vec<Summary> = Vec::new();
@@ -280,7 +374,19 @@ impl Visual {
             }
         }
         rows.sort_by_key(|r| std::cmp::Reverse(r.total));
-        rows
+        let mut subjects = self
+            .rules
+            .iter()
+            .map(|rule| Summary {
+                title: format!("{} · Whole subject", rule.name),
+                keys: vec![format!("subject:{}", rule.id)],
+                total: rule.count,
+                active: if rule.paused { 0 } else { rule.count },
+                largest: rule.count,
+            })
+            .collect::<Vec<_>>();
+        subjects.extend(rows);
+        subjects
     }
     // Report the original assignment, not a second nearest-centre guess.
     pub fn history_title(&self, pin: &str) -> String {
@@ -295,21 +401,43 @@ impl Visual {
             a.entries().iter().any(|e| &e.pin == id) && !a.samples().contains_key(id)
         });
         self.directions = clusters(a, &self.extra);
-        self.ratings = self
-            .vectors
-            .iter()
-            .map(|(&id, v)| (id, self.rate(v)))
-            .collect();
+        self.rules = subject_rules(&self.directions, a, &self.extra);
+        // Reuse image classifications; only the feedback changed.
+        for (id, r) in &mut self.ratings {
+            *r = Self::evaluate(&self.directions, &self.rules, &self.vectors[id], r.subject);
+        }
+        for (v, r) in self.seeds.values_mut() {
+            *r = Self::evaluate(&self.directions, &self.rules, v, r.subject);
+        }
+    }
+    fn evaluate(
+        topics: &[Topic],
+        rules: &[SubjectRule],
+        v: &[f32],
+        prediction: Option<Subject>,
+    ) -> Rating {
+        let mut result = Rating {
+            subject: prediction,
+            ..Rating::NEUTRAL
+        };
+        for d in topics {
+            let r = d.rate(v);
+            result.tier = result.tier.max(r.tier);
+            result.cost = result.cost.max(r.cost);
+        }
+        if let Some(s) = prediction
+            && rules.iter().any(|r| !r.paused && r.id == s.id)
+        {
+            result.tier = result.tier.max(if s.confident {
+                Tier::Blocked
+            } else {
+                Tier::Reserve
+            });
+        }
+        result
     }
     fn rate(&self, v: &[f32]) -> Rating {
-        self.directions
-            .iter()
-            .fold(Rating::NEUTRAL, |mut result, d| {
-                let r = d.rate(v);
-                result.tier = result.tier.max(r.tier);
-                result.cost = result.cost.max(r.cost);
-                result
-            })
+        Self::evaluate(&self.directions, &self.rules, v, subject(v))
     }
     #[cfg(test)]
     fn score(&self, v: &[f32]) -> f64 {
@@ -319,7 +447,7 @@ impl Visual {
         if matches!(s.source, Source::Eagle(_)) {
             return history::id(s)
                 .and_then(|pin| self.seeds.get(pin))
-                .map_or(Rating::NEUTRAL, |v| self.rate(v));
+                .map_or(Rating::NEUTRAL, |(_, r)| *r);
         }
         history::content(s)
             .and_then(|k| self.ratings.get(&k).copied())
@@ -330,6 +458,9 @@ impl Visual {
     }
     pub fn tier(&self, s: &Slide) -> Tier {
         self.rating(s).tier
+    }
+    pub fn subject_id(&self, s: &Slide) -> Option<&'static str> {
+        self.rating(s).subject.filter(|s| s.confident).map(|s| s.id)
     }
     pub fn status(&self, a: &Avoid) -> String {
         let used: usize = self.directions.iter().map(|d| d.count()).sum();
@@ -361,7 +492,10 @@ impl Visual {
         let (Source::Eagle(id), Some(pin)) = (&s.source, history::id(s)) else {
             return false;
         };
-        if self.unavailable || !self.directions.iter().any(|d| !d.paused && d.count() >= 2) {
+        if self.unavailable
+            || (!self.rules.iter().any(|r| !r.paused)
+                && !self.directions.iter().any(|d| !d.paused && d.count() >= 2))
+        {
             return false;
         }
         let key = JobKey::Eagle(pin.to_owned());
@@ -429,7 +563,8 @@ impl Visual {
                             if a.entries().iter().any(|e| e.pin == pin) {
                                 self.extra.insert(pin.clone(), packed(&v));
                             }
-                            self.seeds.insert(pin, v);
+                            let rating = self.rate(&v);
+                            self.seeds.insert(pin, (v, rating));
                         }
                     },
                     Err(()) => {
@@ -617,6 +752,73 @@ mod tests {
         );
     }
     #[test]
+    #[ignore = "Read-only local comparison of cached vectors; aggregate output only"]
+    fn measure_saved_filter() {
+        let dir = PathBuf::from(std::env::var_os("PD_EVAL_PROFILE").unwrap());
+        let a = Avoid::open(Some(dir.clone())).unwrap();
+        let mut vis = Visual::default();
+        vis.rebuild(&a);
+        let mut counts = [[0u32; 3]; 2];
+        let mut by_key = HashMap::new();
+        for entry in std::fs::read_dir(dir.join("cache-hd")).unwrap().flatten() {
+            let path = entry.path();
+            if !crate::retention::managed(&path)
+                || !entry.metadata().is_ok_and(|m| crate::retention::plain(&m))
+            {
+                continue;
+            }
+            let Some(s) = pinterest_digger::browser::cached_slide(&path) else {
+                continue;
+            };
+            let file = dir
+                .join("cache-sources")
+                .join(path.file_name().unwrap())
+                .with_extension("clip1");
+            if !std::fs::symlink_metadata(&file)
+                .is_ok_and(|m| m.is_file() && crate::retention::plain(&m) && m.len() == 1024)
+            {
+                continue;
+            }
+            let data = std::fs::read(file).unwrap();
+            let Some(vec) = unpack(
+                &data
+                    .chunks_exact(2)
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                    .collect::<Vec<_>>(),
+            ) else {
+                continue;
+            };
+            let car = ranked(&vec)[0].1.0 == "auto";
+            let rating = vis.rate(&vec);
+            let class = match rating.tier {
+                Tier::Normal => 0,
+                Tier::Reserve => 1,
+                Tier::Blocked => 2,
+            };
+            by_key.insert(history::content(&s).unwrap(), (car, class));
+            if !a.excludes(&s) {
+                counts[usize::from(car)][class] += 1;
+            }
+        }
+        let log = std::fs::read_to_string(dir.join("view-history.jsonl")).unwrap();
+        let mut recent = [0u32; 3];
+        for row in log.lines().rev().take(500) {
+            if let Ok((_, Some(key), _)) = serde_json::from_str::<(String, Option<u64>, bool)>(row)
+                && let Some((true, class)) = by_key.get(&key)
+            {
+                recent[*class] += 1;
+            }
+        }
+        println!(
+            "Normal/reserve/blocked: non-car and car estimates (excluding exact): {counts:?}; last 500 car views (visual filter only) {recent:?}; car rule {:?}",
+            vis.rules
+                .iter()
+                .find(|r| r.id == "auto")
+                .map(|r| (r.count, !r.paused))
+        );
+        assert!(!by_key.is_empty());
+    }
+    #[test]
     fn tiers_require_both_repetition_and_similarity() {
         let mut d = Topic {
             key: "10".into(),
@@ -629,6 +831,10 @@ mod tests {
         let vote = |d: &Topic, s: f32| d.rate(&[s, (1. - s * s).sqrt()]).tier;
         assert_eq!(vote(&d, 1.), Tier::Normal);
         d.members.push("20".into());
+        d.sum = vec![1.84, 0.];
+        // A common center can match thousands of images even when the two
+        // examples are only loosely related to the candidate individually.
+        assert_eq!(vote(&d, 0.79), Tier::Normal);
         assert_eq!(vote(&d, 0.99), Tier::Reserve);
         d.members.push("30".into());
         assert_eq!(vote(&d, 0.71), Tier::Normal);
@@ -663,6 +869,44 @@ mod tests {
         assert_eq!(visual.score(&visual.directions[1].center), 4.);
         visual.directions[0].paused = false;
         assert_eq!(visual.summary()[0].strength(), "Strong");
+    }
+    #[test]
+    fn subject_votes_need_variety_and_exclude_broad_people_labels() {
+        assert!(!specific("portrait") && !specific("crowd") && !specific("other"));
+        let mut extra = HashMap::new();
+        let mut groups = Vec::new();
+        let a = Avoid::default();
+        for i in 0..2 {
+            let members = (0..3).map(|k| format!("{i}{k}")).collect::<Vec<_>>();
+            for id in &members {
+                extra.insert(id.clone(), packed(&ANCHORS[i].3));
+            }
+            groups.push(Topic {
+                key: members[0].clone(),
+                members,
+                title: String::new(),
+                paused: false,
+                sum: vec![],
+                center: vec![],
+            });
+        }
+        let rules = subject_rules(&groups, &a, &extra);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(
+            Visual::evaluate(&[], &rules, &ANCHORS[3].3, subject(&ANCHORS[3].3)).tier,
+            Tier::Blocked
+        );
+        let mut uncertain = subject(&ANCHORS[0].3).unwrap();
+        uncertain.confident = false;
+        assert_eq!(
+            Visual::evaluate(&[], &rules, &[], Some(uncertain)).tier,
+            Tier::Reserve
+        );
+        groups[0].paused = true;
+        assert!(subject_rules(&groups, &a, &extra).is_empty());
+        groups[0].paused = false;
+        groups[0].members.truncate(1);
+        assert!(subject_rules(&groups, &a, &extra).is_empty());
     }
     #[test]
     fn history_names_the_scored_direction_for_every_member() {
@@ -719,6 +963,12 @@ mod tests {
         let mut sample = vec![0.; DIM];
         sample[0] = 0.79;
         sample[40] = 0.61;
+        // The old midpoint match now receives a hint, not a veto.
+        assert_eq!(views.rate(&sample).tier, Tier::Normal);
+        assert!((1.0..2.0).contains(&views.score(&sample)));
+        sample[0] = 0.86;
+        sample[40] = (1.0 - sample[0].powi(2)).sqrt();
+        assert_eq!(views.rate(&sample).tier, Tier::Reserve);
         assert!(views.score(&sample) > 4.);
         assert!(!crate::accepts(views.score(&sample), 0.5));
         let key = views

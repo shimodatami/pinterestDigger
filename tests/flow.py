@@ -358,6 +358,8 @@ def run(exe, root, scenario):
                     "history-start",
                     "upgrade",
                     "avoid-tier",
+                    "avoid-subject",
+                    "avoid-spacing",
                     "avoid-reserve",
                 ):
                     self.send(b"denied", status=403)
@@ -651,7 +653,7 @@ def run(exe, root, scenario):
             )
         )
         (profile / "view-history.jsonl").write_bytes(b"")
-    if scenario in ("avoid-tier", "avoid-reserve"):
+    if scenario in ("avoid-tier", "avoid-reserve", "avoid-subject", "avoid-spacing"):
         import struct
 
         profile = root / "pinterestDigger"
@@ -659,11 +661,30 @@ def run(exe, root, scenario):
         entries = [dict(pin=p, image=None, root=None) for p in samples]
         # Blue is new, green has already played. Only the visual vote separates
         # a strong block from a reserve; neither pin was explicitly avoided.
-        for pin, vector in [(200, [8000, 6000]), (300, [0, 10000])]:
+        blue = [8000, 6000]
+        if scenario in ("avoid-subject", "avoid-spacing"):
+            # Distinct appearance groups vote for cars. The held-out racing
+            # vector shares a subject but not their image neighborhoods.
+            anchors = json.loads((ROOT / "assets" / "subjects.json").read_bytes())
+
+            def example(index, axis):
+                vector = [round(x * 0.55) for x in anchors[index][3]]
+                vector[axis] += 8350
+                return vector
+
+            blue = example(3, 70)
+            if scenario == "avoid-subject":
+                samples = {str(901 + i): example(i % 2, 50 + i % 2) for i in range(6)}
+                entries = [dict(pin=p, image=None, root=None) for p in samples]
+        pool = [(200, blue), (300, [0, 10000])]
+        if scenario == "avoid-spacing":
+            Image.new("RGB", (1444, 960), BLUE).save(root / "201.png")
+            pool.insert(1, (201, example(4, 71)))
+        for pin, vector in pool:
             digest = cached_fixture(root, pin, (root / f"{pin}.png").read_bytes())
             meta = next((profile / "cache-sources").glob(f"*-{digest:016x}.pin"))
             meta.with_suffix(".clip1").write_bytes(
-                struct.pack("<512h", *vector, *([0] * 510))
+                struct.pack("<512h", *vector, *([0] * (512 - len(vector))))
             )
         if scenario == "avoid-reserve":
             entries.pop()
@@ -820,6 +841,25 @@ def run(exe, root, scenario):
         if scenario.startswith("avoid-"):
             log = root / "pinterestDigger" / "avoid.json"
 
+            def open_subjects():
+                key(hwnd, chr(113))
+                time.sleep(0.4)
+                w, h = center(hwnd, True).size
+                scale = U.GetDpiForWindow(hwnd) / 96
+
+                def click(x, y):
+                    pos = round(w / 2 + x * scale) | (round(h / 2 + y * scale) << 16)
+                    assert U.PostMessageW(hwnd, 0x200, 0, pos)
+                    time.sleep(0.15)
+                    assert U.PostMessageW(hwnd, 0x201, 1, pos)
+                    assert U.PostMessageW(hwnd, 0x202, 0, pos)
+                    time.sleep(0.35)
+
+                click(-122, -172)
+                print("Avoid panel", root, flush=True)
+                center(hwnd, True).save(root / "avoid-panel.png")
+                return click
+
             def excluded():
                 return (
                     [r["pin"] for r in json.loads(log.read_bytes())["entries"]]
@@ -827,11 +867,26 @@ def run(exe, root, scenario):
                     else []
                 )
 
-            if scenario in ("avoid-tier", "avoid-reserve"):
+            if scenario in (
+                "avoid-tier",
+                "avoid-reserve",
+                "avoid-subject",
+                "avoid-spacing",
+            ):
                 time.sleep(1.2)
                 key(hwnd, chr(39))
                 wait(lambda: not matches(RED), "cache transition")
                 time.sleep(0.65)
+                if scenario == "avoid-spacing":
+                    assert matches(BLUE)
+                    key(hwnd, chr(39))
+                    time.sleep(1.1)
+                    assert matches(GREEN), "same subject beat an available alternative"
+                    key(hwnd, chr(39))
+                    wait(lambda: matches(BLUE), "return to car after alternate subject")
+                    assert not posts
+                    print("PASS", scenario)
+                    return
                 assert matches(GREEN), (
                     "suppressed unread beat clean replay",
                     samples[-1],
@@ -842,6 +897,18 @@ def run(exe, root, scenario):
                     assert matches(BLUE), "reserve unavailable when only option left"
                 else:
                     assert matches(GREEN), "strong match escaped via fallback"
+                if scenario == "avoid-subject":
+                    click = open_subjects()
+                    click(228, -70)
+                    assert json.loads(log.read_bytes())["paused_directions"] == [
+                        "subject:auto"
+                    ]
+                    key(hwnd, chr(113))
+                    time.sleep(0.6)
+                    key(hwnd, chr(39))
+                    wait(
+                        lambda: matches(BLUE), "disabled subject restores held-out car"
+                    )
                 assert pages == ["100"] and not posts
                 print("PASS", scenario)
                 return
@@ -898,22 +965,7 @@ def run(exe, root, scenario):
                     ),
                     "first indexed image after restart",
                 )
-                key(hwnd, chr(113))
-                time.sleep(0.4)
-                w, h = center(hwnd, True).size
-                scale = U.GetDpiForWindow(hwnd) / 96
-
-                def click(x, y):
-                    pos = round(w / 2 + x * scale) | (round(h / 2 + y * scale) << 16)
-                    assert U.PostMessageW(hwnd, 0x200, 0, pos)
-                    time.sleep(0.15)
-                    assert U.PostMessageW(hwnd, 0x201, 1, pos)
-                    assert U.PostMessageW(hwnd, 0x202, 0, pos)
-                    time.sleep(0.35)
-
-                click(-122, -172)
-                print("Avoid panel", root, flush=True)
-                center(hwnd, True).save(root / "avoid-panel.png")
+                click = open_subjects()
                 if scenario == "avoid-queued":
                     click(228, -70)
                     assert not json.loads(log.read_bytes()).get("paused_directions")

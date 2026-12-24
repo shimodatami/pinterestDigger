@@ -34,6 +34,13 @@ pub fn same(a: &Slide, b: &Slide) -> bool {
     a.pin == b.pin || content(a).is_some_and(|key| Some(key) == content(b))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    Regular,
+    Cooldown,
+    Reserve,
+}
+
 #[derive(Default)]
 pub struct History {
     path: Option<PathBuf>,
@@ -110,25 +117,28 @@ impl History {
     // the pool is tiny, use the oldest instead of immediately bouncing back.
     #[cfg(test)]
     pub fn choose<'a>(&self, choices: impl Iterator<Item = &'a Slide>) -> Option<Slide> {
-        self.weighted(choices, |_| (false, false, 1.0))
+        self.weighted(choices, |_| (Priority::Regular, false, 1.0))
     }
     pub fn weighted<'a>(
         &self,
         choices: impl Iterator<Item = &'a Slide>,
-        rank: impl Fn(&Slide) -> (bool, bool, f64),
+        rank: impl Fn(&Slide) -> (Priority, bool, f64),
     ) -> Option<Slide> {
         choices
             .min_by_key(|slide| {
-                let (reserve, limited, cost) = rank(slide);
+                let (priority, limited, cost) = rank(slide);
                 let last = self.last(slide);
                 let recent = last != 0 && self.position - last < 24;
                 (
-                    reserve,
+                    priority,
+                    // Don't force the rejected tail of a round before allowing
+                    // clean repeats. Mild hints still affect only the draw.
+                    cost >= 3.0,
                     last > self.boundary,
                     last != 0,
                     if recent { last } else { 0 },
                     limited && last == 0,
-                    draw(cost),
+                    draw(if limited { cost * 12. } else { cost }),
                 )
             })
             .cloned()
@@ -176,6 +186,19 @@ mod tests {
             }
             assert_eq!(displayed.len(), pool.len());
         }
+    }
+    #[test]
+    fn clean_round_can_restart_before_soft_rejects_are_exhausted() {
+        let [clean, weak] = [pin(1), pin(2)];
+        let mut h = History::default();
+        h.record(&weak, false).unwrap();
+        h.record(&clean, true).unwrap();
+        let choose = |s: &Slide| (Priority::Regular, false, if s == &weak { 5. } else { 1. });
+        assert_eq!(
+            h.weighted([&clean, &weak].into_iter(), choose),
+            Some(clean.clone())
+        );
+        assert_eq!(h.weighted([&weak].into_iter(), choose), Some(weak.clone()));
     }
     #[test]
     fn newly_added_picture_beats_replays_even_after_rollover() {

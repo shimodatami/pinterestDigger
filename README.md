@@ -37,7 +37,11 @@ The example above shows **6 s** per image and **Balanced** exploration. Choose *
 
 **Avoid history → Subjects** groups feedback by estimated subject. Identical descriptions share one row, but each group keeps its own similarity score. **Disable** pauses a rule without restoring excluded pins. Use **History → Undo** to undo one Avoid. **Tags** shows your original Eagle tags in their original language.
 
-One Avoid lowers the odds of near matches. With two or more similar examples, close matches go **in reserve**: even a previously viewed image takes priority over them. With three or more examples, very close matches are **blocked**, even if the queue runs short. The counts in **Subjects** cover analyzed cache entries, not the pins you explicitly avoided.
+One Avoid lowers the odds of near matches. With two examples, the app checks average similarity to both, so a broad match to their midpoint is not enough to put a picture **in reserve**. With three or more examples, very close matches are **blocked**. Counts exclude pins and copies you explicitly avoided.
+
+**Whole subject** appears at the top of **Subjects** when at least five confident examples from two or more active visual groups point to the same specific subject, such as cars. Clear matches are blocked even when their appearance differs. Near ties go in reserve. Choose **Disable** on that row to keep just the individual group rules and exact exclusions. General categories such as people or photographs cannot trigger a whole-subject rule.
+
+When alternatives are available, playback avoids consecutive matches and gives a subject a break after two appearances in the last eight frames. A clean replay can start the next round before strongly downweighted pictures are exhausted.
 
 The app checks new pins, cached images and selected Eagle starts, and checks the queue again before display. It does not delete filtered images or mark them as viewed. You can disable a subject without clearing the cache.
 
